@@ -7,16 +7,27 @@ Not live yet.
 
 ## What it is now
 
-A scaffold: the agent-safety, security-header and secret-hygiene layer, with
-no app code yet. The planned tool lets one administrator create sessions,
-paste the Signal roster, record payments made through Tikkie, and see who
-owes what. Players need no account, and sign-ups and payments stay where
+An app shell: one page saying the tool is not set up yet, served with a
+per-request nonce Content-Security-Policy, plus the agent-safety,
+security-header and secret-hygiene layer. The planned tool lets one
+administrator create sessions, paste the Signal roster, record payments made
+through Tikkie, and see who owes what. Players need no account, and sign-ups and payments stay where
 they are today.
 
 ## Local development
 
-No app code yet: the repo holds the safety and security layer only. Run
-`node --test tests/agent-hooks.test.cjs` (Node 22+) to test the agent hooks.
+Needs Node 24 and npm.
+
+```powershell
+npm ci
+npx playwright install chromium   # once per machine
+npm run dev                       # http://localhost:3000
+npm run verify                    # everything CI checks, before a PR
+```
+
+The dev server uses a looser CSP than production (`unsafe-eval` and inline
+styles, for React's dev tools); `npm run verify` checks the production one.
+There is no database code yet, so no `.env.local` is needed.
 
 ## More
 

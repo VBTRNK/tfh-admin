@@ -1,0 +1,47 @@
+name: verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '24'
+
+jobs:
+  # Format, lint, types, unit tests, hook tests, the production build and the
+  # browser checks on it, in one script (`npm run verify`).
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Install Playwright's Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+      - run: npm run verify
+
+  # Every dependency, dev tools included: they run on agents' machines and in
+  # CI. The audit reads the lockfile, so nothing is installed.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Reject high-severity dependency findings
+        run: npm audit --audit-level=high
