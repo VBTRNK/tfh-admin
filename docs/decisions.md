@@ -44,3 +44,106 @@ Date: 2026-12-02
   change, because two CSP headers would both apply and break the app.
 - Consequence: the repo is public, so it carries no personal data; see the
   invariants in `AGENTS.md`.
+
+## ADR-003 — Sign-in, admin grants and database access
+
+Date: 2026-12-03 (S0, #2). Decision 4.
+
+- Context: every tool on the shared Supabase project shares its Auth, so any
+  account there is `authenticated` in every schema. `VBTRNK/kut` (FLUT)
+  admins can reset FLUT members' passwords, and service-role keys exist
+  outside this tool. No email is sent (no custom SMTP).
+- Each admin, the owner's support access included, uses a dedicated account
+  with no FLUT profile, created by the owner in the dashboard without email,
+  and signs in with email and a long password from a password manager.
+  Sign-in runs in a server action; the browser never calls Supabase. Cookies
+  are host-only and HttpOnly; admin responses are `no-store`.
+- No second factor (owner's decision): the tool records money but moves none,
+  balances stay small, and every entry is audited and correctable. Accepted:
+  a stolen password would expose names and balances.
+- Grants live in `tfh_admin.admins`: none → active → revoked, final. Only
+  `postgres` runs `grant_admin` and `revoke_admin`, each with a reason and an
+  audit event. `is_admin()` reads the grant live, so a revoke works on the
+  next request. A lost password or a suspected takeover means revoke, then a
+  new account; a revoked ID is never granted again.
+- Data API: `tfh_admin` is exposed. Every object is revoked from `public`,
+  `anon`, `authenticated` and `service_role` in the migration that creates
+  it; then `authenticated` gets schema usage, `select` under RLS, and
+  `execute` on an allow list: `is_admin`, `my_access` (the caller's own
+  state) and `security definer` RPCs with an empty `search_path` that check
+  `is_admin()` and validate their arguments. An effective-rights sweep fails
+  on anything else. Nothing is reachable through `PUBLIC`, which also keeps
+  FLUT's backup-role audit clean. Shared default privileges stay untouched.
+- The app holds no secret key. Accepted: a service-role key holder can still
+  take over any account; there is no session timeout on the free plan, and an
+  issued token lasts up to an hour after sign-out.
+
+## ADR-004 — Hosted migrations through the shared workflow
+
+Date: 2026-12-03 (S0, #1). Decision 2. Follows `VBTRNK/kut` ADR-144 and
+`VBTRNK/cnc` ADR-010; settles ADR-001's open migration route.
+
+- Migrations are named `<version>_tfh_admin_<slug>.sql` and reach the hosted
+  project only through `apply-migrations` in `VBTRNK/supabase`, with a
+  `tfh_admin_ref` input (this repo's PR head SHA before merge). A plan holds
+  one tool's migrations; another tool's older pending batch goes first.
+- Order: this PR, tests green → catalogue PR (byte-identical copy, verifier
+  entry) merged by the owner → `catalogue-parity` re-run here → a fresh KUT
+  backup, and after go-live a fresh tfh-admin backup → dispatch. The first
+  approval runs the protected plan, the only hosted pending check; the owner
+  checks its files and that every line's tool is `tfh-admin`. The second
+  approval applies exactly that list. Then the grant query, an anonymous API
+  probe, FLUT's sign-in and its next backup; then the owner merges this PR.
+- A migration is applied the day its catalogue entry merges, so it never
+  holds up another tool's apply.
+- The agent dispatches and checks; the owner merges both PRs and gives both
+  approvals. A merge authorizes no push. No migration updates or deletes
+  ledger rows; corrections are new linked entries made through functions.
+- Agents never push from a terminal. If the workflow cannot run, only the
+  owner may push from `VBTRNK/supabase` (ADR-144's fallback).
+
+## ADR-005 — Data, environments and backup
+
+Date: 2026-12-03 (S0, #2). Decisions 1, 3 and 5.
+
+- Production holds no records until go-live, apart from the default settings
+  and the owner's grant. Development, the check with the administrator and
+  the walkthrough use a local stack with made-up data. Vercel gets the
+  Supabase variables for Production only, so previews never reach the
+  database. Rejected: practising on production and wiping it afterwards.
+- Before real data: a nightly and on-demand encrypted backup of `tfh_admin`,
+  run by its own read-only role, at a time apart from KUT's backup; its
+  privileges and a denied write are checked on every run. The dump's own
+  snapshot lists the applied tfh-admin migrations, and a run succeeds only if
+  each is in the catalogue at a pinned SHA (file hashes go in the manifest).
+  Ciphertext only, kept 30 days. CI tests the pipeline on synthetic data.
+- Real backups are handled only by the owner. Drills and recovery staging use
+  a temporary local stack on the owner's machine, deleted afterwards: the one
+  exception to "real records only in production".
+- Restore is for disaster only; mistakes are corrected with linked entries. A
+  recovery takes a pre-cutover backup, migrates the restored data forward,
+  keeps every surviving entry, and cuts over in one transaction that commits
+  only if foreign-key, invariant and total checks pass. The schema stays off
+  the Data API until all restored grants are retired and new accounts are
+  granted. The migration history is never rewound.
+- The app warns when the last successful backup is over 48 hours old or its
+  status is unknown. A monthly CSV export is the offline copy, not the backup.
+
+## ADR-006 — Roster and payment rules
+
+Date: 2026-12-03 (S0, #2). The administrator's rules, recorded in S0 rather
+than S4 because they were answered early.
+
+- Payments: a payment clears the player's oldest open charge first (by
+  session date, then ID); the rest stays as credit for later charges.
+  Allocation is derived from the ledger, never stored by hand.
+- Final list: the administrator confirms a session's list after the session,
+  so it reflects who actually played. Only the top session in a pasted Signal
+  post is used.
+- Charges: everyone on the confirmed list is charged the session fee. A
+  no-show can be removed with a reason, which reverses the charge with actor
+  and reason; nothing removes a player automatically.
+- Capacity: Monday 18, Friday about 30. Both are warnings, never a block; the
+  Friday number stays marked provisional.
+- Consequence: the roster's confirm step comes after the session; the check
+  with the administrator (S4) tests that timing before payments are built.
