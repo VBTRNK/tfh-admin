@@ -23,6 +23,8 @@ project. It is not listed on the hub's tools page.
   players have no accounts. Sign-ups stay in Signal and payments in Tikkie.
 - A hobby project and a deliberate learning project in production-grade
   practice: clear structure, decisions recorded in `docs/decisions.md`.
+- The MVP build is staged; status lives in
+  [#2](https://github.com/VBTRNK/tfh-admin/issues/2).
 
 ## Invariants
 
@@ -44,7 +46,12 @@ convenience.
 - No personal data in this public repo: no player names, real Signal
   rosters, payer details or the administrator's name in tracked files,
   issues, PRs or logs. Development and tests use made-up data only; real
-  records exist only in production.
+  records exist only in production, except a temporary copy on the owner's
+  machine for a backup drill or for staging a recovery, made and deleted by
+  the owner (ADR-005).
+- Nothing in schema `tfh_admin` is reachable through `PUBLIC`; every object
+  is revoked from the API roles when it is created (ADR-003). The shared
+  project's other tools depend on this too.
 
 Changing a rule, invariant or public contract means recording it in
 `docs/decisions.md`.
@@ -70,10 +77,13 @@ Never run `vercel deploy` or `vercel --prod` by hand unless asked.
 
 ## Database
 
-- The route for hosted migrations is not decided yet (see the "Open setup
-  decisions" issue). Until it is, a migration reaches the shared project only
-  as a local `supabase db push` from `VBTRNK/supabase`, run with the
-  owner's explicit OK. Never push from this repo.
+- Hosted migrations go only through `apply-migrations` in `VBTRNK/supabase`
+  (ADR-004): the catalogue PR first, one tool per plan, the owner's two
+  approvals, applied the day the catalogue entry merges. Agents never push;
+  only the owner may use the local `db push` fallback from `VBTRNK/supabase`.
+  Never push from this repo.
+- Migration files are named `<version>_tfh_admin_<slug>.sql`. No migration
+  updates or deletes ledger rows.
 - New code degrades gracefully against the old schema until its migration is
   live.
 
