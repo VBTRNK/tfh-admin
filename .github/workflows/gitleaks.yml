@@ -4,7 +4,7 @@ name: gitleaks
 # not the gitleaks-action wrapper — that wrapper now requires a paid
 # GITLEAKS_LICENSE for org-owned repos (even public ones). The CLI itself
 # stays free regardless of org/private status. `scan` is a required check on
-# main.
+# main, next to `verify` and `audit`.
 
 on:
   push:

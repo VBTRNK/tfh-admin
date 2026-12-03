@@ -158,6 +158,8 @@ Date: 2026-12-03 (S1, #2). Applies ADR-002's stack and its CSP consequence.
   16.4.3: 16.4.3 fails the audit. One script, `npm run verify`, runs every
   local check; CI runs it plus `npm audit --audit-level=high` over all
   dependencies, dev tools included, because they run on agents' machines.
+  Both CI jobs, `verify` and `audit`, are required checks on `main` next to
+  `scan`.
 - The CSP is built per request in `src/proxy.ts` from `src/lib/csp.ts`, with
   a fresh 128-bit nonce: scripts by nonce with `'strict-dynamic'`, styles by
   `'self'` and nonce, `connect-src` the site and the Supabase origin,
