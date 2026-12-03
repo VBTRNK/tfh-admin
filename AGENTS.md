@@ -70,8 +70,9 @@ Changing a rule, invariant or public contract means recording it in
 ## Workspace and branches
 
 - `main` is protected: squash merges only; `scan` (gitleaks), `verify` and
-  `audit` must pass on an up-to-date branch. Branch (`feat/`, `fix/`, `docs/`, ...) and open a PR; the owner reviews and
-  merges. Branches auto-delete on merge. Use conventional commit prefixes.
+  `audit` must pass on an up-to-date branch. Branch (`feat/`, `fix/`,
+  `docs/`, ...) and open a PR; the owner reviews and merges. Branches
+  auto-delete on merge. Use conventional commit prefixes.
 - Never commit, push, deploy or change hosted state without the owner's
   authorization for that change.
 
