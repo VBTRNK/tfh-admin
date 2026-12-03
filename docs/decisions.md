@@ -147,3 +147,44 @@ than S4 because they were answered early.
   Friday number stays marked provisional.
 - Consequence: the roster's confirm step comes after the session; the check
   with the administrator (S4) tests that timing before payments are built.
+
+## ADR-007 — The app stack and where the CSP lives
+
+Date: 2026-12-03 (S1, #2). Applies ADR-002's stack and its CSP consequence.
+
+- Stack: Next.js 16.4 (App Router, Turbopack), React 19.3, TypeScript
+  strict, Node 24; ESLint (`eslint-config-next`), Prettier, Vitest and
+  Playwright, set up as in `VBTRNK/kut`. Next.js 16.4.6 rather than KUT's
+  16.4.3: 16.4.3 fails the audit. One script, `npm run verify`, runs every
+  local check; CI runs it plus `npm audit --audit-level=high` over all
+  dependencies, dev tools included, because they run on agents' machines.
+- The CSP is built per request in `src/proxy.ts` from `src/lib/csp.ts`, with
+  a fresh 128-bit nonce: scripts by nonce with `'strict-dynamic'`, styles by
+  `'self'` and nonce, `connect-src` the site and the Supabase origin,
+  `object-src` and `base-uri 'none'`, `form-action 'self'`,
+  `frame-ancestors 'none'`, `upgrade-insecure-requests`. No `unsafe-inline`
+  and no wildcard. `next dev` alone adds `'unsafe-eval'` and inline styles
+  and drops the upgrade, which needs https.
+- The Supabase origin comes from `NEXT_PUBLIC_SUPABASE_URL` only if it is one
+  concrete origin: https (http only under `next dev`), no credentials, a
+  hostname of DNS labels or IPv4. The URL parser keeps `*`, `;`, `,` and
+  quotes in hostnames, so anything else falls back to the shared project.
+- `vercel.json` keeps the other security headers and no CSP, so a response
+  carries exactly one, and a policy never holds a comma (which would read as
+  a second policy). The proxy skips only `/_next/static/` and the exact
+  `/_next/image` path, which never answer with HTML; every HTML response,
+  404s included, gets the CSP. The root layout renders per request, which
+  Next.js needs to put the nonce on its scripts. The app has its own 404
+  page: Next.js's built-in one uses inline styles.
+- Tests: a unit test pins both policies and checks that `vercel.json` has no
+  CSP, and that rejected Supabase URLs fall back; on a production build,
+  Playwright checks one CSP header per response, a fresh nonce per request on
+  every script, and pages (the home page and 404s next to the proxy's
+  exclusions) that run their scripts with no CSP violation. A policy without
+  the nonce, or the earlier prefix matcher, turns them red.
+- `agentRules: false` in `next.config.ts`: otherwise `next dev` appends a
+  managed block to `AGENTS.md`, which stays agent-neutral and within its
+  reading budget.
+- Vitest starts through `scripts/vitest.mjs`, which upper-cases the Windows
+  drive letter: from a `c:\` working directory Vitest loads itself twice and
+  every test file fails.

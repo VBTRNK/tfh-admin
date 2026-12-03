@@ -10,8 +10,9 @@ group. It is a tool in the [VibeTrunk](https://vibetrunk.com) hub; add no
 coupling to `VBTRNK/home` and none to other tools beyond the shared Supabase
 project. It is not listed on the hub's tools page.
 
-- Stack: Next.js (App Router) with `@supabase/ssr`, the same setup as
-  `VBTRNK/kut`. No app code yet: the first build session adds it.
+- Stack: Next.js (App Router), TypeScript strict, Node 24, the same setup as
+  `VBTRNK/kut`; `@supabase/ssr` arrives with sign-in. The CSP is set per
+  request in `src/proxy.ts`, not in `vercel.json` (ADR-007).
 - Hosting: Vercel project `tfh-admin`, at `https://tfh-admin.vibetrunk.com`
   once live.
 - Backend: the shared VibeTrunk Supabase project, schema `tfh_admin` (not
@@ -58,8 +59,13 @@ Changing a rule, invariant or public contract means recording it in
 
 ## Commands
 
-- No app code yet. `node --test tests/agent-hooks.test.cjs` tests the agent
-  hooks.
+- `npm run verify`: format check, lint, types, unit tests (Vitest), the
+  agent-hook tests, a production build and the browser checks on it
+  (Playwright, Chromium). Run it once per round of changes; CI runs the same
+  script and `npm audit --audit-level=high`.
+- Single steps: `npm run lint`, `typecheck`, `test`, `test:hooks`, `build`,
+  `test:e2e` (needs a build first); `npm run dev` for the dev server.
+- First run on a machine: `npx playwright install chromium`.
 
 ## Workspace and branches
 

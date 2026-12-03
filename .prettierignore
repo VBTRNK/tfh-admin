@@ -1,0 +1,38 @@
+# Prettier owns the application source (.ts, .tsx, .mts, .mjs, .css under src/
+# and tests/, plus the root configs). Everything here is deliberately outside
+# that scope. Directory patterns are anchored with a leading slash: Prettier
+# uses gitignore semantics, so an unanchored `supabase/` would also match
+# `src/lib/supabase/`.
+
+# Build output, dependencies and generated files.
+node_modules/
+/.next/
+/out/
+/build/
+/coverage/
+/test-results/
+/playwright-report/
+/.vercel/
+/next-env.d.ts
+/tsconfig.tsbuildinfo
+
+# Hand-wrapped prose: reflowing it would bury the decision history.
+*.md
+/docs/
+
+# Migrations are the applied record, byte-identical to the catalogue (ADR-004).
+/supabase/
+
+# Agent-safety scaffold, maintained by hand (ADR-001).
+/.agents/
+/.claude/
+/.codex/
+/tests/agent-hooks.test.cjs
+
+# Config and data formats maintained by hand.
+/.github/
+/public/
+*.json
+*.yml
+*.yaml
+*.html
