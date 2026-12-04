@@ -190,3 +190,36 @@ Date: 2026-12-03 (S1, #2). Applies ADR-002's stack and its CSP consequence.
 - Vitest starts through `scripts/vitest.mjs`, which upper-cases the Windows
   drive letter: from a `c:\` working directory Vitest loads itself twice and
   every test file fails.
+
+## ADR-008 — Server-only sign-in, `connect-src 'self'` and data foundation
+
+Date: 2026-12-03 (S2, #2). Implements ADR-003 and ADR-004 and settles
+ADR-007's `connect-src` question.
+
+- Because every authentication call and database query runs on the server
+  (Server Components, Server Actions and `src/proxy.ts`), the browser never
+  connects to Supabase directly. `connect-src` is tightened to `'self'` only
+  in both production and development, and `SUPABASE_SECRET_KEY` is removed
+  from `.env.example`.
+- Auth cookies written by `@supabase/ssr` are hardened on every write:
+  `domain` is omitted (host-only, never shared with sibling `vibetrunk.com`
+  subdomains), `HttpOnly` and `SameSite=Lax` are always set, and `Secure` is
+  set on Vercel and HTTPS requests. Sign-out uses `scope: "local"` so leaving
+  TFH (including from `/no-access`) never revokes a user's session in another
+  VibeTrunk tool on the shared Auth project (A21). `src/proxy.ts` adds
+  `Cache-Control: private, no-store` to every dynamic response.
+- Missing Supabase environment variables (Vercel previews, ADR-005) render a
+  "Not configured" page without touching the database. Server code reads
+  `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` at
+  request time so the same production build serves unconfigured preview
+  checks and local authenticated E2E runs.
+- `tfh_admin.admins` has RLS enabled and no `SELECT` grant to `authenticated`
+  (or any other API role), so even an active admin cannot enumerate other
+  grants; `my_access()` returns only the caller's own status. Every
+  operational table grants `SELECT` to `authenticated` under admin-only RLS,
+  and all writes go through `security definer` RPCs with `search_path = ''`.
+- Local Supabase runs on ports `5442x` so it does not clash with
+  `VBTRNK/kut` (`5432x`). `npm run verify` remains Docker-free locally;
+  `npm run verify:full` and CI's `verify` job additionally run pgTAP
+  (including the effective-rights sweep), direct Data API security probes and
+  authenticated Playwright E2E against a local stack.

@@ -16,11 +16,12 @@ env:
   NODE_VERSION: '24'
 
 jobs:
-  # Format, lint, types, unit tests, hook tests, the production build and the
-  # browser checks on it, in one script (`npm run verify`).
+  # Format, lint, types, migration-name check, unit tests, hook tests, the
+  # production build, unconfigured/CSP browser checks, and the local-Supabase
+  # database, API probe and authenticated browser suites.
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -31,7 +32,24 @@ jobs:
       - name: Install Playwright's Chromium
         timeout-minutes: 5
         run: npx playwright install --with-deps chromium
-      - run: npm run verify
+      - name: Run Docker-free verification and unconfigured preview checks
+        run: npm run verify
+      - name: Start minimal local Supabase stack (Postgres, Auth, PostgREST, gateway)
+        run: npx supabase start -x realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor,storage
+      - name: Export local stack environment
+        run: |
+          set -euo pipefail
+          npx supabase status -o env \
+            | grep -E '^(API_URL|DB_URL|ANON_KEY|PUBLISHABLE_KEY|SERVICE_ROLE_KEY)=' \
+            | sed -E 's/^([A-Z_]+)="(.*)"$/\1=\2/' > "$RUNNER_TEMP/stack.env"
+          test "$(wc -l < "$RUNNER_TEMP/stack.env")" -ge 4
+          cat "$RUNNER_TEMP/stack.env" >> "$GITHUB_ENV"
+      - name: Run pgTAP effective-rights sweep and RPC tests
+        run: npm run test:db
+      - name: Run direct Data API and RPC security probes
+        run: npm run test:integration
+      - name: Run authenticated Playwright E2E suite
+        run: npm run test:e2e:authenticated
 
   # Every dependency, dev tools included: they run on agents' machines and in
   # CI. The audit reads the lockfile, so nothing is installed.
