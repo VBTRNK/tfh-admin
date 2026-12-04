@@ -1,9 +1,9 @@
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
 
-// Runs against a production build (`next build`, then `next start`).
+// Runs against a production build (`next build`, then `next start`) with no
+// Supabase environment variables set, matching Vercel preview deployments
+// (ADR-005, ADR-007).
 
-// HTML 404s near the proxy matcher's exclusions (/_next/static/, /_next/image):
-// each must still get the CSP (review S1-2).
 const NOT_FOUND_PATHS = [
   "/no-such-page",
   "/favicon.ico",
@@ -11,6 +11,8 @@ const NOT_FOUND_PATHS = [
   "/_next/image-example",
   "/_next/image/example",
 ];
+
+const UNCONFIGURED_PATHS = ["/", "/login", "/no-access", "/players", "/settings"];
 
 function cspHeaders(response: APIResponse): string[] {
   return response
@@ -25,6 +27,8 @@ function onlyPolicy(response: APIResponse): string {
   expect(policies, `CSP headers on ${response.url()}`).toHaveLength(1);
   expect(policies[0]).not.toContain(",");
   expect(policies[0]).not.toMatch(/unsafe-/);
+  expect(policies[0]).toContain("connect-src 'self'");
+  expect(policies[0]).not.toMatch(/https?:\/\//);
   expect(policies[0]).toContain("upgrade-insecure-requests");
   return policies[0];
 }
@@ -72,27 +76,41 @@ async function expectScriptsRan(page: Page) {
   });
 }
 
-test("a response carries exactly one CSP, with a fresh nonce per request", async ({ request }) => {
+test("a response carries exactly one strict CSP, no-store, and a fresh nonce per request", async ({
+  request,
+}) => {
   const first = await request.get("/");
   const second = await request.get("/");
   expect(first.status()).toBe(200);
+  expect(first.headers()["cache-control"]).toContain("private");
+  expect(first.headers()["cache-control"]).toContain("no-store");
 
   const nonce = nonceOf(onlyPolicy(first));
   expect(nonceOf(onlyPolicy(second))).not.toBe(nonce);
   await expectNoncedScripts(first, nonce);
 });
 
-test("the page renders and runs its scripts without a CSP violation", async ({ page }) => {
-  const violations = await watchViolations(page);
+for (const route of UNCONFIGURED_PATHS) {
+  test(`unconfigured preview route ${route} renders cleanly without a CSP violation`, async ({
+    page,
+  }) => {
+    const violations = await watchViolations(page);
 
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name: "TFH Admin" })).toBeVisible();
-  await expect(page.getByText("Not set up yet.")).toBeVisible();
-  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow");
+    const navigation = await page.goto(route);
+    expect(navigation?.status()).toBe(200);
+    expect(navigation?.headers()["cache-control"]).toContain("private");
+    expect(navigation?.headers()["cache-control"]).toContain("no-store");
+    await expect(page.getByRole("heading", { name: "TFH Admin" })).toBeVisible();
+    await expect(page.getByText("Not configured.")).toBeVisible();
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute(
+      "content",
+      "noindex, nofollow",
+    );
 
-  expect(await violations()).toEqual([]);
-  await expectScriptsRan(page);
-});
+    expect(await violations()).toEqual([]);
+    await expectScriptsRan(page);
+  });
+}
 
 for (const path of NOT_FOUND_PATHS) {
   test(`the not-found page at ${path} carries one CSP and runs its scripts`, async ({
@@ -102,6 +120,8 @@ for (const path of NOT_FOUND_PATHS) {
     const response = await request.get(path);
     expect(response.status()).toBe(404);
     expect(response.headers()["content-type"]).toContain("text/html");
+    expect(response.headers()["cache-control"]).toContain("private");
+    expect(response.headers()["cache-control"]).toContain("no-store");
     await expectNoncedScripts(response, nonceOf(onlyPolicy(response)));
 
     const violations = await watchViolations(page);
