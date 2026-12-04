@@ -25,7 +25,7 @@ select is(
     where n.nspname = 'tfh_admin'
       and c.relkind in ('r', 'p')
   ),
-  array['admins', 'audit_events', 'player_aliases', 'players', 'sessions', 'settings'],
+  array['admins', 'audit_events', 'ledger_entries', 'player_aliases', 'players', 'registrations', 'sessions', 'settings'],
   'A02: tfh_admin table inventory matches the checked-in allow list'
 );
 
@@ -121,8 +121,10 @@ select is(
   ),
   array[
     'audit_events:SELECT',
+    'ledger_entries:SELECT',
     'player_aliases:SELECT',
     'players:SELECT',
+    'registrations:SELECT',
     'sessions:SELECT',
     'settings:SELECT'
   ],
@@ -142,7 +144,7 @@ select is(
       and pg_catalog.has_column_privilege('authenticated', c.oid, a.attnum, p.priv)
       and not (
         p.priv = 'SELECT'
-        and c.relname in ('audit_events', 'player_aliases', 'players', 'sessions', 'settings')
+        and c.relname in ('audit_events', 'ledger_entries', 'player_aliases', 'players', 'registrations', 'sessions', 'settings')
       )
   ),
   0,
@@ -178,18 +180,23 @@ select is(
   ),
   array[
     'add_player_alias(p_player_id uuid, p_alias text)',
+    'confirm_roster(p_session_id uuid, p_operation_id uuid, p_entries jsonb, p_expected_roster_version integer, p_reason text)',
+    'correct_registration(p_session_id uuid, p_player_id uuid, p_status text, p_reason text, p_operation_id uuid, p_waitlist_position integer)',
     'create_player(p_display_name text)',
     'create_session(p_session_date date, p_fee_cents integer, p_capacity integer)',
     'grant_admin(p_user_id uuid, p_reason text)',
     'is_admin()',
+    'list_sessions_summary(p_limit integer)',
     'my_access()',
     'normalize_label(p_value text)',
     'prevent_audit_mutation()',
+    'prevent_ledger_mutation()',
     'remove_player_alias(p_alias_id uuid)',
     'rename_player(p_player_id uuid, p_display_name text)',
     'require_admin()',
     'revoke_admin(p_user_id uuid, p_reason text)',
-    'update_settings(p_default_fee_cents integer, p_monday_capacity integer, p_friday_capacity integer, p_friday_capacity_provisional boolean, p_timezone text, p_payment_url text)'
+    'update_settings(p_default_fee_cents integer, p_monday_capacity integer, p_friday_capacity integer, p_friday_capacity_provisional boolean, p_timezone text, p_payment_url text)',
+    'validate_ledger_entry_insert()'
   ],
   'A02: tfh_admin function inventory matches the checked-in allow list'
 );
@@ -208,7 +215,7 @@ select is(
   'A02/FC2: public, anon, service_role and ungranted role cannot execute any tfh_admin function'
 );
 
--- 14. authenticated EXECUTE matches the exact 8-function allow list (never grant_admin/revoke_admin/internals).
+-- 14. authenticated EXECUTE matches the exact 11-function allow list (never grant_admin/revoke_admin/internals).
 select is(
   (
     select coalesce(
@@ -222,9 +229,12 @@ select is(
   ),
   array[
     'add_player_alias(p_player_id uuid, p_alias text)',
+    'confirm_roster(p_session_id uuid, p_operation_id uuid, p_entries jsonb, p_expected_roster_version integer, p_reason text)',
+    'correct_registration(p_session_id uuid, p_player_id uuid, p_status text, p_reason text, p_operation_id uuid, p_waitlist_position integer)',
     'create_player(p_display_name text)',
     'create_session(p_session_date date, p_fee_cents integer, p_capacity integer)',
     'is_admin()',
+    'list_sessions_summary(p_limit integer)',
     'my_access()',
     'remove_player_alias(p_alias_id uuid)',
     'rename_player(p_player_id uuid, p_display_name text)',

@@ -9,6 +9,8 @@
   --accent-text: #ffffff;
   --danger: #b91c1c;
   --success: #15803d;
+  --warning-border: #b45309;
+  --warning-bg: color-mix(in srgb, #d97706 12%, transparent);
 }
 
 *,
@@ -89,8 +91,10 @@ main {
 h1,
 h2,
 h3,
+h4,
 p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .stack {
@@ -104,6 +108,8 @@ p {
   border-radius: 0.5rem;
   padding: clamp(10px, 3vw, 16px);
   background: var(--surface);
+  max-width: 100%;
+  min-width: 0;
 }
 
 .form-stack {
@@ -128,6 +134,7 @@ p {
   flex-direction: column;
   gap: 0.25rem;
   min-width: 0;
+  max-width: 100%;
   flex: 1 1 11rem;
 }
 
@@ -151,8 +158,11 @@ input[type="password"],
 input[type="number"],
 input[type="date"],
 input[type="url"],
-input[type="search"] {
+input[type="search"],
+textarea,
+select {
   width: 100%;
+  max-width: 100%;
   min-width: 0;
   padding: 0.5rem 0.625rem;
   border: 1px solid var(--border);
@@ -160,6 +170,15 @@ input[type="search"] {
   font: inherit;
   background: transparent;
   color: inherit;
+}
+
+textarea {
+  resize: vertical;
+}
+
+select option {
+  color: CanvasText;
+  background: Canvas;
 }
 
 input[type="date"] {
@@ -182,6 +201,8 @@ button,
   border-radius: 0.375rem;
   cursor: pointer;
   min-height: 2.5rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .button-primary {
@@ -317,4 +338,103 @@ button:disabled {
 
 .meta-list dd {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.session-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2rem;
+}
+
+.link-button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.session-actions,
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.banner-warning {
+  border: 1px solid var(--warning-border);
+  background: var(--warning-bg);
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.preview-box {
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+}
+
+.roster-line-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.roster-line-card {
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0.625rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.roster-line-blocker {
+  border-color: var(--warning-border);
+}
+
+.resolve-box {
+  border-top: 1px dashed var(--border);
+  padding-top: 0.5rem;
+}
+
+.charge-summary {
+  border-color: var(--accent);
+}
+
+.diff-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.diff-list li {
+  overflow-wrap: anywhere;
+}
+
+.badge-ok {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.badge-warn {
+  border-color: var(--warning-border);
+  color: var(--warning-border);
+}
+
+.badge-danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+code {
+  overflow-wrap: anywhere;
 }
