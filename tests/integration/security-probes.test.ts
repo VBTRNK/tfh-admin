@@ -74,8 +74,39 @@ async function signInAndGetToken(apiUrl: string, anonKey: string, email: string,
   return data.session.access_token;
 }
 
-const TABLES = ["admins", "settings", "sessions", "players", "player_aliases", "audit_events"];
-const OPERATIONAL_TABLES = ["settings", "sessions", "players", "player_aliases", "audit_events"];
+const TABLES = [
+  "admins",
+  "settings",
+  "sessions",
+  "players",
+  "player_aliases",
+  "registrations",
+  "ledger_entries",
+  "audit_events",
+];
+const OPERATIONAL_TABLES = [
+  "settings",
+  "sessions",
+  "players",
+  "player_aliases",
+  "registrations",
+  "ledger_entries",
+  "audit_events",
+];
+
+async function pickUnusedPastMonday(pg: PgClient): Promise<string> {
+  const { rows } = await pg.query<{ min_date: string | null }>(
+    "select to_char(min(session_date), 'YYYY-MM-DD') as min_date from tfh_admin.sessions where session_date < date '2023-01-01'",
+  );
+  const base = rows[0]?.min_date
+    ? new Date(`${rows[0].min_date}T00:00:00Z`)
+    : new Date("2022-11-14T00:00:00Z");
+  base.setUTCDate(base.getUTCDate() - 7);
+  while (base.getUTCDay() !== 1) {
+    base.setUTCDate(base.getUTCDate() - 1);
+  }
+  return base.toISOString().slice(0, 10);
+}
 
 describe("Direct Data API & RPC security probes (A01, A02, A03, A24)", () => {
   const runSuffix = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
@@ -99,6 +130,8 @@ describe("Direct Data API & RPC security probes (A01, A02, A03, A24)", () => {
   let seededPlayerId = "";
   let seededAliasId = "";
   let seededSessionId = "";
+  let seededRegistrationId = "";
+  let seededLedgerId = "";
 
   beforeAll(async () => {
     env = readLocalSupabaseEnv();
@@ -143,11 +176,12 @@ describe("Direct Data API & RPC security probes (A01, A02, A03, A24)", () => {
     ]);
 
     // Seed private made-up rows through the granted admin RPCs so denials cannot pass on empty tables.
+    const unusedMonday = await pickUnusedPastMonday(pg);
     const sessionRes = await restCall(env.apiUrl, "rpc/create_session", {
       method: "POST",
       apiKey: env.anonKey,
       bearer: adminToken,
-      body: { p_session_date: "2026-12-14" },
+      body: { p_session_date: unusedMonday },
     });
     expect(sessionRes.status).toBe(200);
     seededSessionId = (sessionRes.body as { id: string }).id;
@@ -169,20 +203,37 @@ describe("Direct Data API & RPC security probes (A01, A02, A03, A24)", () => {
     });
     expect(aliasRes.status).toBe(200);
     seededAliasId = (aliasRes.body as { id: string }).id;
+
+    const confirmRes = await restCall(env.apiUrl, "rpc/confirm_roster", {
+      method: "POST",
+      apiKey: env.anonKey,
+      bearer: adminToken,
+      body: {
+        p_session_id: seededSessionId,
+        p_operation_id: crypto.randomUUID(),
+        p_entries: [{ player_id: seededPlayerId, status: "confirmed" }],
+        p_expected_roster_version: 0,
+      },
+    });
+    expect(confirmRes.status).toBe(200);
+
+    const regRows = await pg.query<{ id: string }>(
+      "select id from tfh_admin.registrations where session_id = $1 and player_id = $2",
+      [seededSessionId, seededPlayerId],
+    );
+    seededRegistrationId = regRows.rows[0].id;
+
+    const ledgerRows = await pg.query<{ id: string }>(
+      "select id from tfh_admin.ledger_entries where registration_id = $1 limit 1",
+      [seededRegistrationId],
+    );
+    seededLedgerId = ledgerRows.rows[0].id;
   });
 
   afterAll(async () => {
     if (pg) {
-      // Remove only rows created by this test run (preserving seeded default settings).
-      if (seededAliasId) {
-        await pg.query("delete from tfh_admin.player_aliases where id = $1", [seededAliasId]);
-      }
-      if (seededPlayerId) {
-        await pg.query("delete from tfh_admin.players where id = $1", [seededPlayerId]);
-      }
-      if (seededSessionId) {
-        await pg.query("delete from tfh_admin.sessions where id = $1", [seededSessionId]);
-      }
+      // Remove temporary admin grants; append-only ledger_entries and their
+      // referenced session/player rows stay immutable in the local dev DB.
       if (createdUserIds.length > 0) {
         await pg.query("delete from tfh_admin.admins where user_id = any($1::uuid[])", [
           createdUserIds,
@@ -229,6 +280,16 @@ describe("Direct Data API & RPC security probes (A01, A02, A03, A24)", () => {
       bearer: adminToken,
     });
     expect(adminsRead.status).toBeGreaterThanOrEqual(400);
+
+    // Active admin can call list_sessions_summary.
+    const summaryRes = await restCall(env.apiUrl, "rpc/list_sessions_summary", {
+      method: "POST",
+      apiKey: env.anonKey,
+      bearer: adminToken,
+      body: { p_limit: 50 },
+    });
+    expect(summaryRes.status).toBe(200);
+    expect(Array.isArray(summaryRes.body) && summaryRes.body.length > 0).toBe(true);
   });
 
   it("A02/A24: active admin cannot write directly to any table via PostgREST", async () => {
@@ -257,6 +318,16 @@ describe("Direct Data API & RPC security probes (A01, A02, A03, A24)", () => {
         table: "player_aliases",
         filter: `id=eq.${seededAliasId}`,
         payload: { alias: "Tampered Alias" },
+      },
+      {
+        table: "registrations",
+        filter: `id=eq.${seededRegistrationId}`,
+        payload: { status: "withdrawn" },
+      },
+      {
+        table: "ledger_entries",
+        filter: `id=eq.${seededLedgerId}`,
+        payload: { amount_cents: -1 },
       },
       {
         table: "audit_events",
@@ -366,6 +437,26 @@ describe("Direct Data API & RPC security probes (A01, A02, A03, A24)", () => {
             p_payment_url: null,
           },
         },
+        {
+          name: "confirm_roster",
+          body: {
+            p_session_id: seededSessionId,
+            p_operation_id: crypto.randomUUID(),
+            p_entries: [{ player_id: seededPlayerId, status: "confirmed" }],
+            p_expected_roster_version: 0,
+          },
+        },
+        {
+          name: "correct_registration",
+          body: {
+            p_session_id: seededSessionId,
+            p_player_id: seededPlayerId,
+            p_status: "withdrawn",
+            p_reason: "Unauthorized attempt",
+            p_operation_id: crypto.randomUUID(),
+          },
+        },
+        { name: "list_sessions_summary", body: { p_limit: 10 } },
         { name: "grant_admin", body: { p_user_id: nonAdminUserId, p_reason: "bypass attempt" } },
         { name: "revoke_admin", body: { p_user_id: adminUserId, p_reason: "bypass attempt" } },
       ]) {
@@ -447,6 +538,26 @@ describe("Direct Data API & RPC security probes (A01, A02, A03, A24)", () => {
             p_payment_url: null,
           },
         },
+        {
+          name: "confirm_roster",
+          body: {
+            p_session_id: seededSessionId,
+            p_operation_id: crypto.randomUUID(),
+            p_entries: [{ player_id: seededPlayerId, status: "confirmed" }],
+            p_expected_roster_version: 0,
+          },
+        },
+        {
+          name: "correct_registration",
+          body: {
+            p_session_id: seededSessionId,
+            p_player_id: seededPlayerId,
+            p_status: "withdrawn",
+            p_reason: "Unauthorized removal",
+            p_operation_id: crypto.randomUUID(),
+          },
+        },
+        { name: "list_sessions_summary", body: { p_limit: 10 } },
         { name: "grant_admin", body: { p_user_id: nonAdminUserId, p_reason: "escalate" } },
         { name: "revoke_admin", body: { p_user_id: adminUserId, p_reason: "escalate" } },
       ]) {

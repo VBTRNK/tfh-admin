@@ -261,14 +261,16 @@ test.describe("Authenticated app gate and S2 operational flows (A01, A02)", () =
     await page.getByLabel("Date").fill("2027-01-04");
     await page.getByRole("button", { name: "Create session" }).click();
     await expect(page.getByText("Session created for 2027-01-04.")).toBeVisible();
-    await expect(page.getByText("2027-01-04", { exact: true })).toBeVisible();
-    await expect(page.getByText("Capacity: 18", { exact: true })).toBeVisible();
+    const mondayCard = page.locator("li.session-item", { hasText: "2027-01-04" });
+    await expect(mondayCard.getByText("2027-01-04", { exact: true })).toBeVisible();
+    await expect(mondayCard.getByText("Capacity: 18", { exact: true })).toBeVisible();
 
     await page.getByLabel("Date").fill("2027-01-08");
     await page.getByRole("button", { name: "Create session" }).click();
     await expect(page.getByText("Session created for 2027-01-08.")).toBeVisible();
-    await expect(page.getByText("2027-01-08", { exact: true })).toBeVisible();
-    await expect(page.getByText("Capacity: 30 (provisional)", { exact: true })).toBeVisible();
+    const fridayCard = page.locator("li.session-item", { hasText: "2027-01-08" });
+    await expect(fridayCard.getByText("2027-01-08", { exact: true })).toBeVisible();
+    await expect(fridayCard.getByText("Capacity: 30 (provisional)", { exact: true })).toBeVisible();
 
     // 3. Players: create, add alias, search by alias, rename, remove alias.
     await page.getByRole("link", { name: "Players" }).click();
