@@ -59,12 +59,17 @@ Changing a rule, invariant or public contract means recording it in
 
 ## Commands
 
-- `npm run verify`: format check, lint, types, unit tests (Vitest), the
-  agent-hook tests, a production build and the browser checks on it
-  (Playwright, Chromium). Run it once per round of changes; CI runs the same
-  script and `npm audit --audit-level=high`.
-- Single steps: `npm run lint`, `typecheck`, `test`, `test:hooks`, `build`,
-  `test:e2e` (needs a build first); `npm run dev` for the dev server.
+- `npm run verify`: Docker-free checks — format check, lint, types,
+  migration-name check, unit tests (Vitest), agent-hook tests, a production
+  build and the unconfigured/CSP browser checks (Playwright, Chromium).
+- `npm run verify:full`: runs `verify`, then `test:db` (pgTAP effective-rights
+  sweep and RPC tests), `test:integration` (direct Data API & RPC probes) and
+  `test:e2e:authenticated` (Playwright against the local Supabase stack on
+  ports `5442x`). CI's `verify` job runs all of these plus `audit`
+  (`npm audit --audit-level=high`).
+- Single steps: `npm run lint`, `typecheck`, `check:migrations`, `test`,
+  `test:hooks`, `test:db`, `test:integration`, `build`, `test:e2e`,
+  `test:e2e:authenticated`; `npm run dev` for the dev server.
 - First run on a machine: `npx playwright install chromium`.
 
 ## Workspace and branches

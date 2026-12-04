@@ -43,6 +43,7 @@ pnpm-debug.log*
 
 # Supabase CLI local state — only relevant if this repo has a supabase/ dir
 supabase/.temp
+supabase/.branches
 
 # Supabase Studio SQL Editor snippets can contain real production data
 supabase/snippets/
