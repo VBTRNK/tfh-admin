@@ -261,6 +261,14 @@ code {
   flex: 1 1 100%;
 }
 
+/* A button beside a field lines up with the input, not the label (S4 finding 1);
+   .button-primary/.button-secondary would otherwise pull it to the top. */
+.form-row > button,
+.form-row > .button-primary,
+.form-row > .button-secondary {
+  align-self: flex-end;
+}
+
 .field-label,
 label {
   font-size: 0.875rem;
