@@ -1,7 +1,97 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 import { Client as PgClient } from "pg";
+import { formatSessionDate } from "../../src/lib/format";
 import { readLocalSupabaseEnv, type LocalSupabaseEnv } from "../helpers/local-supabase";
+
+// S3.5b UI helpers: session rows link as a whole, panels sit in disclosures.
+function sessionRow(page: Page, isoDate: string) {
+  return page.locator("li.session-row", { has: page.locator(`time[datetime="${isoDate}"]`) });
+}
+
+async function openSession(page: Page, isoDate: string) {
+  await sessionRow(page, isoDate).getByRole("link").click();
+  await expect(page.getByRole("heading", { name: formatSessionDate(isoDate) })).toBeVisible();
+}
+
+async function openDisclosure(page: Page, summaryText: string) {
+  const summary = page.locator("summary", { hasText: summaryText }).first();
+  const isOpen = await summary.evaluate((el) => (el.parentElement as HTMLDetailsElement).open);
+  if (!isOpen) await summary.click();
+}
+
+async function createSession(page: Page, isoDate: string) {
+  await openDisclosure(page, "New session");
+  await page.getByLabel("Date").fill(isoDate);
+  await page.getByRole("button", { name: "Create session" }).click();
+}
+
+function previewLine(page: Page, label: string) {
+  return page.locator("li[data-line]", { has: page.locator(".row-name", { hasText: label }) });
+}
+
+function rosterList(page: Page, group: RegExp) {
+  return page.getByRole("region", { name: "Current roster" }).getByRole("list", { name: group });
+}
+
+async function expectInViewport(page: Page, selector: string) {
+  const inView = await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return false;
+    const box = el.getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= window.innerHeight;
+  }, selector);
+  expect(inView, `${selector} in viewport`).toBe(true);
+}
+
+// WCAG contrast of an element's text over its composited background, read by
+// painting the computed colours on a 1x1 canvas (handles color-mix and alpha).
+async function contrastOf(page: Page, selector: string): Promise<number> {
+  return page.evaluate((sel) => {
+    const el = document.querySelector(sel) as HTMLElement | null;
+    if (!el) throw new Error(`missing ${sel}`);
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) throw new Error("no canvas");
+    const probe = document.createElement("div");
+    probe.style.background = "Canvas";
+    document.body.appendChild(probe);
+    const layers = [getComputedStyle(probe).backgroundColor];
+    probe.remove();
+    const chain: HTMLElement[] = [];
+    for (let node: HTMLElement | null = el; node; node = node.parentElement) chain.unshift(node);
+    for (const node of chain) layers.push(getComputedStyle(node).backgroundColor);
+    const paint = (colors: string[]) => {
+      ctx.clearRect(0, 0, 1, 1);
+      for (const c of colors) {
+        ctx.fillStyle = "#000";
+        ctx.fillStyle = c;
+        ctx.fillRect(0, 0, 1, 1);
+      }
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      return [r, g, b];
+    };
+    const lum = ([r, g, b]: number[]) => {
+      const f = (v: number) => {
+        const x = v / 255;
+        return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const bg = paint(layers);
+    const fg = paint([...layers, getComputedStyle(el).color]);
+    const [hi, lo] = [lum(bg), lum(fg)].sort((a, b) => b - a);
+    return (hi + 0.05) / (lo + 0.05);
+  }, selector);
+}
+
+async function hasHorizontalOverflow(page: Page) {
+  return page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  );
+}
 
 async function watchCspAndNetwork(page: Page, supabaseOrigin: string) {
   const cspViolations: string[] = [];
@@ -160,23 +250,22 @@ test.describe("S3 roster workflow, charges, corrections, concurrency and mobile 
     await expect(page).toHaveURL(/\/$/);
 
     // 2. Create past Monday, past Friday, and future sessions.
-    await page.getByLabel("Date").fill(mondayDate);
-    await page.getByRole("button", { name: "Create session" }).click();
+    await createSession(page, mondayDate);
     await expect(page.getByText(`Session created for ${mondayDate}.`)).toBeVisible();
+    // A played but unconfirmed session stands out as the next task (F14).
+    await expect(sessionRow(page, mondayDate).getByText("Roster to confirm")).toBeVisible();
 
-    await page.getByLabel("Date").fill(fridayDate);
-    await page.getByRole("button", { name: "Create session" }).click();
+    await createSession(page, fridayDate);
     await expect(page.getByText(`Session created for ${fridayDate}.`)).toBeVisible();
 
     // Create future draft (may already exist if run repeatedly on the same day).
-    await page.getByLabel("Date").fill(futureDate);
-    await page.getByRole("button", { name: "Create session" }).click();
-    const futureCard = page.locator("li.session-item", { hasText: futureDate });
+    await createSession(page, futureDate);
+    const futureCard = sessionRow(page, futureDate);
     await expect(futureCard).toBeVisible();
+    await expect(futureCard.getByText("Roster to confirm")).toHaveCount(0);
 
     // 2b. Blocker 4 (UI): Future draft can be previewed for planning, but Confirm stays disabled.
-    await futureCard.getByRole("link", { name: "Open roster" }).click();
-    await expect(page.getByRole("heading", { name: futureDate })).toBeVisible();
+    await openSession(page, futureDate);
     await expect(page.getByText(new RegExp(`Future session \\(${futureDate}\\)`))).toBeVisible();
     await page.getByLabel("Signal roster text").fill(`01. Cast 01 ${suffix}\n`);
     await page.getByRole("button", { name: "Preview roster" }).click();
@@ -185,9 +274,7 @@ test.describe("S3 roster workflow, charges, corrections, concurrency and mobile 
     await expect(page).toHaveURL(/\/$/);
 
     // 3. Open Monday session.
-    const mondayCard = page.locator("li.session-item", { hasText: mondayDate });
-    await mondayCard.getByRole("link", { name: "Open roster" }).click();
-    await expect(page.getByRole("heading", { name: mondayDate })).toBeVisible();
+    await openSession(page, mondayDate);
 
     // 4. Paste Signal roster with:
     // - 17 known players (including (bibs) tag)
@@ -245,37 +332,61 @@ test.describe("S3 roster workflow, charges, corrections, concurrency and mobile 
     await expect(page.getByText("Ignored second session")).toBeVisible();
     await expect(page.getByRole("button", { name: /Confirm roster/ })).toBeDisabled();
 
+    // Blockers lead the preview (F3): all four in "Needs your decision", the first one open.
+    const attention = page.getByRole("list", { name: /Needs your decision/ });
+    await expect(attention.locator("li[data-line]")).toHaveCount(4);
+    await expect(page.getByText(/To resolve:\s*4/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Next: fix 4 lines" })).toBeVisible();
+    const firstDup = previewLine(page, `01. Cast 01 ${suffix}`);
+    await expect(firstDup.getByText("Duplicate entry")).toBeVisible();
+
+    // F15: the duplicate error stays readable in dark mode and light mode.
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      const ratio = await contrastOf(page, "li[data-line] .row-editor .msg-error");
+      expect(ratio, `blocker message contrast (${colorScheme})`).toBeGreaterThanOrEqual(4.5);
+    }
+
     // Resolve unknown line 19 by creating player inline.
-    const newcomerLine = page.locator("li.roster-line-card", {
-      has: page.locator("strong", { hasText: `19. ${newPlayerName}` }),
-    });
+    const newcomerLine = previewLine(page, `19. ${newPlayerName}`);
+    await newcomerLine.getByRole("button", { name: /^Fix/ }).click();
     await newcomerLine.getByRole("button", { name: "Create player" }).click();
     await expect(newcomerLine.getByText("Unresolved")).toHaveCount(0);
+    // A resolved blocker stays in place with its editor open (no regrouping under the cursor).
+    await expect(newcomerLine.getByText("Resolved")).toBeVisible();
+    await expect(attention.locator("li[data-line]")).toHaveCount(4);
 
     // Resolve alias line by picking Cast 18 and keeping "Save as alias" checked.
-    const aliasLine = page.locator("li.roster-line-card", {
-      has: page.locator("strong", { hasText: `20. ${aliasText}` }),
-    });
+    const aliasLine = previewLine(page, `20. ${aliasText}`);
+    await aliasLine.getByRole("button", { name: /^Fix/ }).click();
+    await expect(aliasLine.getByLabel("Match to existing player")).toBeFocused();
     await aliasLine.getByLabel("Match to existing player").selectOption({
       label: `Cast 18 ${suffix}`,
     });
-    await expect(
-      aliasLine.getByRole("checkbox", { name: new RegExp(`Save .*${aliasText}.* as alias`) }),
-    ).toBeChecked();
-
-    // Resolve duplicate Cast 01 by ignoring slot 21.
-    const dupLine = page.locator("li.roster-line-card", {
-      has: page.locator("strong", { hasText: `21. Cast 01 ${suffix}` }),
+    const aliasCheckbox = aliasLine.getByRole("checkbox", {
+      name: new RegExp(`Save .*${aliasText}.* as alias`),
     });
+    await expect(aliasCheckbox).toBeChecked();
+    await expect(aliasLine.getByRole("button", { name: /^Done/ })).toBeVisible();
+    await expect(attention.locator("li[data-line]")).toHaveCount(4);
+
+    // The bar's step button reopens the first line that still blocks (the duplicate pair).
+    await page.getByRole("button", { name: "Next: fix 2 lines" }).click();
+    await expect(firstDup.getByLabel("Match to existing player")).toBeFocused();
+    // Resolve duplicate Cast 01 by ignoring slot 21; it stays in place, marked ignored.
+    const dupLine = previewLine(page, `21. Cast 01 ${suffix}`);
+    await dupLine.getByRole("button", { name: /^Fix/ }).click();
     await dupLine.getByRole("button", { name: "Ignore line" }).click();
+    await expect(dupLine.getByText("Ignored", { exact: true })).toBeVisible();
 
     // Capacity warning shown (19 > 18), but Confirm is enabled!
     await expect(page.getByText(/Capacity warning:.*19 confirmed players/)).toBeVisible();
     const confirmBtn = page.getByRole("button", { name: "Confirm roster (€57.00)" });
     await expect(confirmBtn).toBeEnabled();
 
-    // A22 mobile overflow check while preview is open at 360px + 200% font size.
+    // A22 mobile overflow check while preview is open (an editor open and focused) at 360px + 200% font size.
     await page.setViewportSize({ width: 360, height: 740 });
+    await dupLine.getByRole("button", { name: /^Done/ }).focus();
     const overflowPreview100 = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
     );
@@ -309,17 +420,20 @@ test.describe("S3 roster workflow, charges, corrections, concurrency and mobile 
     await expect(page.getByText(`R5. Cast 20 ${suffix}`)).toBeVisible();
 
     // 4b. Blocker 3 (UI): Add late waitlisted player Cast 21 -> must append at R6 after R2 and R5.
-    await page.getByLabel("Player").selectOption({ label: `Cast 21 ${suffix}` });
+    await openDisclosure(page, "Add late player");
+    await page.getByLabel("Player", { exact: true }).selectOption({ label: `Cast 21 ${suffix}` });
     await page.locator("#late-player-status").selectOption("waitlisted");
     await page
       .getByLabel("Reason for late addition (required)")
       .fill("Late reserve added after R5");
     await page.getByRole("button", { name: "Add player to session" }).click();
     await expect(page.getByText(`R6. Cast 21 ${suffix}`)).toBeVisible();
+    await expect(
+      page.getByText(`Cast 21 ${suffix} added to waitlist · no charge change`).first(),
+    ).toBeVisible();
 
-    const waitlistHeadings = await page
-      .locator("li.roster-line-card strong")
-      .filter({ hasText: /^R\d+\./ })
+    const waitlistHeadings = await rosterList(page, /^Waitlisted/)
+      .locator(".row-name")
       .allTextContents();
     expect(waitlistHeadings).toEqual([
       `R2. Cast 19 ${suffix}`,
@@ -355,6 +469,8 @@ test.describe("S3 roster workflow, charges, corrections, concurrency and mobile 
       `R6. Cast 21 ${suffix}`,
     ].join("\n");
 
+    // A confirmed session leads with its roster; re-import is a disclosure after it (F5).
+    await openDisclosure(page, "Re-import from Signal");
     await page.getByLabel("Signal roster text").fill(cleanSameRoster);
     await page.getByRole("button", { name: "Preview roster" }).click();
     await expect(
@@ -368,28 +484,38 @@ test.describe("S3 roster workflow, charges, corrections, concurrency and mobile 
     // 6. Blocker 1 (UI two-tab stale preview):
     // Tab A previews removing Cast 02 (explicit Withdraw + reason).
     const missingCast02Roster = cleanSameRoster.replace(`02. Cast 02 ${suffix}\n`, "");
+    await openDisclosure(page, "Re-import from Signal");
     await page.getByLabel("Signal roster text").fill(missingCast02Roster);
     await page.getByRole("button", { name: "Preview roster" }).click();
     await expect(page.getByText(/Missing from paste \(1\)/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Apply roster changes" })).toBeDisabled();
 
+    // The sticky bar leads to each blocking step in turn (F4).
+    await page.getByRole("button", { name: "Next: choose action for 1 missing player" }).click();
+    await expect(page.getByLabel(`Action for Cast 02 ${suffix}`)).toBeFocused();
     await page.getByLabel(`Action for Cast 02 ${suffix}`).selectOption("withdraw");
     // N1 check: full reversal explanation shown clearly below select.
     await expect(page.getByText("Selected: Withdraw — reverses €3.00 charge.")).toBeVisible();
+    await page.getByRole("button", { name: "Next: enter reason" }).click();
+    await expect(page.getByLabel("Reason for roster change (required)")).toBeFocused();
     await page.getByLabel("Reason for roster change (required)").fill("Left early before kickoff");
 
     // Open Tab B on the same session and withdraw Cast 01.
     const tabB = await context.newPage();
     await tabB.goto(page.url());
-    const tabBCast01 = tabB
-      .locator("li.roster-line-card", {
-        has: tabB.locator("strong", { hasText: `Cast 01 ${suffix}` }),
-      })
-      .filter({ has: tabB.getByRole("button", { name: "Withdraw" }) });
-    await tabBCast01.getByRole("button", { name: "Withdraw" }).click();
+    await rosterList(tabB, /^Confirmed/)
+      .getByRole("button", { name: `Change Cast 01 ${suffix}` })
+      .click();
+    await expect(tabB.getByRole("radio", { name: "Withdraw" })).toBeFocused();
+    await tabB.getByRole("radio", { name: "Withdraw" }).check();
+    await expect(
+      tabB.getByText(`Cast 01 ${suffix}'s €3.00 charge will be reversed.`),
+    ).toBeVisible();
     await tabB.getByLabel("Correction reason (required)").fill("Cast 01 withdrew in second tab");
     await tabB.getByRole("button", { name: "Apply correction" }).click();
-    await expect(tabB.getByText("Registration updated.")).toBeVisible();
+    await expect(
+      tabB.getByText(`Cast 01 ${suffix} withdrawn · €3.00 charge reversed`),
+    ).toBeVisible();
     await tabB.close();
 
     // Return to Tab A and click Apply on its stale preview -> MUST fail with conflict, leave Cast 01 withdrawn and Cast 02 confirmed!
@@ -398,53 +524,92 @@ test.describe("S3 roster workflow, charges, corrections, concurrency and mobile 
       page.getByText(/This session's roster changed since you opened this preview/),
     ).toBeVisible();
 
-    // Verify Cast 01 stays Withdrawn (has Reconfirm button) and Cast 02 stays Confirmed (has Withdraw button).
+    // Verify Cast 01 stays Withdrawn and Cast 02 stays Confirmed.
     await expect(
-      page.locator("li.roster-line-card", {
-        hasText: `Cast 01 ${suffix}`,
-        has: page.getByRole("button", { name: "Reconfirm" }),
-      }),
+      rosterList(page, /^Withdrawn/).getByRole("button", { name: `Change Cast 01 ${suffix}` }),
     ).toBeVisible();
     await expect(
-      page.locator("li.roster-line-card", {
-        hasText: `Cast 02 ${suffix}`,
-        has: page.getByRole("button", { name: "Withdraw" }),
-      }),
+      rosterList(page, /^Confirmed/).getByRole("button", { name: `Change Cast 02 ${suffix}` }),
     ).toBeVisible();
 
-    // 7. A10 + A11: Now reconfirm Cast 01 (earlier reversal stays visible!) and withdraw Cast 02 cleanly.
-    const cast01WithdrawnCard = page.locator("li.roster-line-card", {
-      hasText: `Cast 01 ${suffix}`,
-      has: page.getByRole("button", { name: "Reconfirm" }),
+    // 7. A10 + A11: Now reconfirm Cast 01 (earlier reversal stays visible!) on a phone (F1):
+    // the editor opens inside the tapped row, in view, focused; the result replaces the row.
+    await page.setViewportSize({ width: 360, height: 740 });
+    const cast01Change = rosterList(page, /^Withdrawn/).getByRole("button", {
+      name: `Change Cast 01 ${suffix}`,
     });
-    await cast01WithdrawnCard.getByRole("button", { name: "Reconfirm" }).click();
+    await cast01Change.scrollIntoViewIfNeeded();
+    await cast01Change.click();
+    const reconfirm = page.getByRole("radio", { name: "Reconfirm" });
+    await expect(reconfirm).toBeFocused();
+    await expect(reconfirm).toBeChecked();
+    await expectInViewport(page, ".row-editor");
+    // Cancel returns focus to the row's button.
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(cast01Change).toBeFocused();
+    await cast01Change.click();
     await page.getByLabel("Correction reason (required)").fill("Came back and played full match");
+    expect(await hasHorizontalOverflow(page), "A22: open correction editor at 360px").toBe(false);
     await page.getByRole("button", { name: "Apply correction" }).click();
-    await expect(page.getByText("Registration updated.")).toBeVisible();
-    await expect(page.getByText("Charge reversal").first()).toBeVisible();
+    const reconfirmResult = page
+      .getByRole("status")
+      .filter({ hasText: `Cast 01 ${suffix} confirmed · charged €3.00` });
+    await expect(reconfirmResult).toBeVisible();
+    await expect(reconfirmResult).toBeFocused();
+    await expectInViewport(page, "li[role=status]");
     await expect(page.getByText("€57.00").first()).toBeVisible();
+    // History shows the reversal without expanding anything (F6, ADR-009 signs).
+    const history = page.getByRole("region", { name: "History" });
+    await expect(history.getByText(`Cast 01 ${suffix} withdrawn`, { exact: true })).toBeVisible();
+    await expect(history.getByText("reversed −€3.00").first()).toBeVisible();
 
-    // 8. A08: Promote waitlisted Cast 19 -> 1 new charge added (€60.00 total).
-    const cast19Card = page.locator("li.roster-line-card", {
-      hasText: `R2. Cast 19 ${suffix}`,
-      has: page.getByRole("button", { name: "Promote to confirmed" }),
+    // 8. A08: Promote waitlisted Cast 19 by keyboard at 200% text -> 1 new charge (€60.00 total).
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "32px";
     });
-    await cast19Card.getByRole("button", { name: "Promote to confirmed" }).click();
+    const cast19Change = rosterList(page, /^Waitlisted/).getByRole("button", {
+      name: `Change Cast 19 ${suffix}`,
+    });
+    await cast19Change.focus();
+    await page.keyboard.press("Enter");
+    const promote = page.getByRole("radio", { name: "Promote to confirmed" });
+    await expect(promote).toBeFocused();
+    await expectInViewport(page, ".row-editor fieldset");
+    expect(await hasHorizontalOverflow(page), "A22: open editor at 360px 200% text").toBe(false);
+    await page.keyboard.press("Escape");
+    await expect(cast19Change).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+    await expect(promote).toBeChecked();
     await page.getByLabel("Correction reason (required)").fill("Player agreed to take open spot");
     await page.getByRole("button", { name: "Apply correction" }).click();
-    await expect(page.getByText("Registration updated.")).toBeVisible();
+    const promoteResult = page
+      .getByRole("status")
+      .filter({ hasText: `Cast 19 ${suffix} confirmed · charged €3.00` });
+    await expect(promoteResult).toBeFocused();
+    await expectInViewport(page, "li[role=status]");
     await expect(page.getByText("€60.00").first()).toBeVisible();
+    // F15: the success result stays readable in dark mode.
+    await page.emulateMedia({ colorScheme: "dark" });
+    expect(
+      await contrastOf(page, ".row-result"),
+      "result line contrast (dark)",
+    ).toBeGreaterThanOrEqual(4.5);
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "";
+    });
+    await page.setViewportSize({ width: 1024, height: 900 });
 
-    // 9. Overview shows Confirmed count and Net charges (€60.00).
+    // 9. Overview shows the confirmed count and session total (€60.00).
     await page.getByRole("link", { name: "← All sessions" }).click();
     await expect(page).toHaveURL(/\/$/);
-    const updatedMondayCard = page.locator("li.session-item", { hasText: mondayDate });
-    await expect(updatedMondayCard.getByText("Confirmed: 20")).toBeVisible();
-    await expect(updatedMondayCard.getByText("Net charges: €60.00")).toBeVisible();
+    const updatedMondayCard = sessionRow(page, mondayDate);
+    await expect(updatedMondayCard.getByText(/20 confirmed/)).toBeVisible();
+    await expect(updatedMondayCard.getByText("session total €60.00")).toBeVisible();
 
     // 10. A04: Open Friday session, confirm 20 players at €3 -> €60.00 expected, no Friday cap enforced.
-    const fridayCard = page.locator("li.session-item", { hasText: fridayDate });
-    await fridayCard.getByRole("link", { name: "Open roster" }).click();
+    await openSession(page, fridayDate);
     const fridayRoster = [
       `🗓️ Friday ${fridayDate}`,
       ...Array.from(
@@ -469,8 +634,7 @@ test.describe("S3 roster workflow, charges, corrections, concurrency and mobile 
     await expect(page.getByText("Settings saved.")).toBeVisible();
 
     await page.getByRole("link", { name: "Sessions" }).click();
-    const checkedFridayCard = page.locator("li.session-item", { hasText: fridayDate });
-    await expect(checkedFridayCard.getByText("Net charges: €60.00")).toBeVisible();
+    await expect(sessionRow(page, fridayDate).getByText("session total €60.00")).toBeVisible();
 
     // 12. A22: Phone-width (360px) checks at 100% and 200% text on overview and confirmed session detail.
     await page.setViewportSize({ width: 360, height: 740 });
@@ -486,11 +650,7 @@ test.describe("S3 roster workflow, charges, corrections, concurrency and mobile 
         false,
       );
 
-      await page
-        .locator("li.session-item", { hasText: mondayDate })
-        .getByRole("link", { name: "Open roster" })
-        .click();
-      await expect(page.getByRole("heading", { name: mondayDate })).toBeVisible();
+      await openSession(page, mondayDate);
       await page.evaluate((fs) => {
         document.documentElement.style.fontSize = fs;
       }, fontSize);
@@ -567,13 +727,12 @@ test.describe("S3 roster workflow, charges, corrections, concurrency and mobile 
     await expect(page).toHaveURL(/\/$/);
 
     // The 52nd seeded session (past the 1,000-row PostgREST cap) must show exact Confirmed: 19 and Net charges: €57.00 on the overview.
-    const oldestCard = page.locator("li.session-item", { hasText: oldestDate });
-    await expect(oldestCard.getByText("Confirmed: 19")).toBeVisible();
-    await expect(oldestCard.getByText("Net charges: €57.00")).toBeVisible();
+    const oldestCard = sessionRow(page, oldestDate);
+    await expect(oldestCard.getByText(/19 confirmed/)).toBeVisible();
+    await expect(oldestCard.getByText("session total €57.00")).toBeVisible();
 
     // Open its session detail and confirm the overview and detail agree exactly.
-    await oldestCard.getByRole("link", { name: "Open roster" }).click();
-    await expect(page.getByRole("heading", { name: oldestDate })).toBeVisible();
+    await openSession(page, oldestDate);
     await expect(page.getByText("€57.00").first()).toBeVisible();
   });
 
@@ -601,13 +760,10 @@ test.describe("S3 roster workflow, charges, corrections, concurrency and mobile 
     // Ensure default fee is €3.00 via DB before creating session.
     await pg.query("update tfh_admin.settings set default_fee_cents = 300 where id = true");
 
-    await page.getByLabel("Date").fill(mixedDate);
-    await page.getByRole("button", { name: "Create session" }).click();
+    await createSession(page, mixedDate);
     await expect(page.getByText(`Session created for ${mixedDate}.`)).toBeVisible();
 
-    const mixedCard = page.locator("li.session-item", { hasText: mixedDate });
-    await mixedCard.getByRole("link", { name: "Open roster" }).click();
-    await expect(page.getByRole("heading", { name: mixedDate })).toBeVisible();
+    await openSession(page, mixedDate);
 
     // 1. Confirm two players (omitted + kept) with an empty waitlist.
     await page
@@ -622,6 +778,7 @@ test.describe("S3 roster workflow, charges, corrections, concurrency and mobile 
     ).toBeVisible();
 
     // 2. Reimport keeping `kept`, adding explicit R2 and R5, and choosing Move to waitlisted for omitted.
+    await openDisclosure(page, "Re-import from Signal");
     const reimportText = [
       `🗓️ Monday ${mixedDate}`,
       `01. ${kept.display_name}`,
@@ -649,11 +806,15 @@ test.describe("S3 roster workflow, charges, corrections, concurrency and mobile 
         /Roster confirmed: 1 confirmed, 0 charge\(s\) added, 1 charge\(s\) reversed\./,
       ),
     ).toBeVisible();
-    await expect(page.getByText("Charge reversal").first()).toBeVisible();
+    // History labels the later roster change from its own single reversal.
+    await expect(
+      page
+        .getByRole("region", { name: "History" })
+        .getByText(`Roster changed · ${omitted.display_name} · €3.00 charge reversed`),
+    ).toBeVisible();
 
-    const waitlistHeadings = await page
-      .locator("li.roster-line-card strong")
-      .filter({ hasText: /^R\d+\./ })
+    const waitlistHeadings = await rosterList(page, /^Waitlisted/)
+      .locator(".row-name")
       .allTextContents();
     expect(waitlistHeadings).toEqual([
       `R2. ${reserve2.display_name}`,

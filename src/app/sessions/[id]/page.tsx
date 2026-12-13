@@ -2,15 +2,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import { NotConfigured } from "@/components/not-configured";
-import { RosterImportPanel } from "@/components/roster-import-panel";
-import {
-  SessionHistoryPanel,
-  type SessionAuditHistoryItem,
-  type SessionLedgerHistoryItem,
-} from "@/components/session-history-panel";
-import { SessionRosterPanel } from "@/components/session-roster-panel";
+import { SessionHistoryPanel } from "@/components/session-history-panel";
+import { SessionWorkspace } from "@/components/session-workspace";
 import { requireAdminPage } from "@/lib/auth/gate";
-import { formatEuros, todayInTimeZone } from "@/lib/format";
+import { formatEuros, formatSessionDate, formatSessionTotal, todayInTimeZone } from "@/lib/format";
+import { buildSessionTimeline } from "@/lib/history";
 import type { ExistingRegistration, RegistrationStatus } from "@/lib/roster/diff";
 import type { DirectoryAlias, DirectoryPlayer } from "@/lib/roster/parser";
 
@@ -60,6 +56,7 @@ type LedgerRow = {
   amount_cents: number;
   reversal_of_id: string | null;
   note: string | null;
+  operation_id: string | null;
   created_at: string;
   created_by: string;
 };
@@ -72,12 +69,21 @@ type AuditRow = {
   reason: string | null;
   details: Record<string, unknown>;
   created_at: string;
+  actor_user_id: string | null;
+  operation_id: string | null;
 };
 
 function dayLabel(dayType: string): string {
   if (dayType === "monday") return "Monday";
   if (dayType === "friday") return "Friday";
   return "Other";
+}
+
+function statusLabel(status: string): string {
+  if (status === "draft") return "Draft";
+  if (status === "confirmed") return "Confirmed";
+  if (status === "cancelled") return "Cancelled";
+  return status;
 }
 
 export default async function SessionDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -154,7 +160,7 @@ export default async function SessionDetailPage({ params }: { params: Promise<{ 
       .schema("tfh_admin")
       .from("ledger_entries")
       .select(
-        "id, player_id, registration_id, entry_type, amount_cents, reversal_of_id, note, created_at, created_by",
+        "id, player_id, registration_id, entry_type, amount_cents, reversal_of_id, note, operation_id, created_at, created_by",
       )
       .eq("session_id", session.id)
       .order("created_at", { ascending: false })
@@ -163,7 +169,9 @@ export default async function SessionDetailPage({ params }: { params: Promise<{ 
     ctx.supabase
       .schema("tfh_admin")
       .from("audit_events")
-      .select("id, event_type, entity_type, entity_id, reason, details, created_at")
+      .select(
+        "id, event_type, entity_type, entity_id, reason, details, created_at, actor_user_id, operation_id",
+      )
       .eq("entity_type", "session")
       .eq("entity_id", session.id)
       .order("created_at", { ascending: false })
@@ -203,7 +211,9 @@ export default async function SessionDetailPage({ params }: { params: Promise<{ 
     const { data: regAudits } = await ctx.supabase
       .schema("tfh_admin")
       .from("audit_events")
-      .select("id, event_type, entity_type, entity_id, reason, details, created_at")
+      .select(
+        "id, event_type, entity_type, entity_id, reason, details, created_at, actor_user_id, operation_id",
+      )
       .eq("entity_type", "registration")
       .in(
         "entity_id",
@@ -256,26 +266,30 @@ export default async function SessionDetailPage({ params }: { params: Promise<{ 
   const waitlistedCount = existingRegistrations.filter((r) => r.status === "waitlisted").length;
   const overCapacity = confirmedCount > session.capacity;
 
-  const ledgerHistory: SessionLedgerHistoryItem[] = rawLedger.map((entry) => ({
-    id: entry.id,
-    playerDisplayName: playerNameById.get(entry.player_id) ?? "Unknown player",
-    entryType: entry.entry_type,
-    amountCents: entry.amount_cents,
-    reversalOfId: entry.reversal_of_id,
-    note: entry.note,
-    createdAt: entry.created_at,
-    createdBy: entry.created_by,
-  }));
-
-  const auditHistory: SessionAuditHistoryItem[] = [...(sessionAuditData ?? []), ...regAuditRows]
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((event) => ({
+  const timeline = buildSessionTimeline({
+    ledger: rawLedger.map((entry) => ({
+      id: entry.id,
+      playerId: entry.player_id,
+      playerName: playerNameById.get(entry.player_id) ?? "Unknown player",
+      entryType: entry.entry_type,
+      amountCents: entry.amount_cents,
+      operationId: entry.operation_id,
+      note: entry.note,
+      createdAt: entry.created_at,
+      createdBy: entry.created_by,
+    })),
+    audits: [...(sessionAuditData ?? []), ...regAuditRows].map((event) => ({
       id: event.id,
       eventType: event.event_type,
       reason: event.reason,
       createdAt: event.created_at,
+      actorUserId: event.actor_user_id,
+      operationId: event.operation_id,
       details: event.details ?? {},
-    }));
+    })),
+    currentUserId: ctx.user.id,
+    playerName: (playerId) => playerNameById.get(playerId) ?? "Unknown player",
+  });
 
   return (
     <AdminShell current="sessions">
@@ -285,40 +299,23 @@ export default async function SessionDetailPage({ params }: { params: Promise<{ 
         </Link>
       </div>
 
-      <section className="card stack">
-        <div className="session-main">
-          <h1>{session.session_date}</h1>
-          <span className="muted">{dayLabel(session.day_type)}</span>
-          <span className="badge">{session.status}</span>
+      <section className="card stack" aria-labelledby="session-title">
+        <div className="summary-head">
+          <h1 id="session-title">
+            <time dateTime={session.session_date}>{formatSessionDate(session.session_date)}</time>
+          </h1>
+          <span className="muted">{statusLabel(session.status)}</span>
         </div>
-
-        <dl className="meta-list">
-          <div>
-            <dt>Fee</dt>
-            <dd>{formatEuros(session.fee_cents)} per confirmed player</dd>
-          </div>
-          <div>
-            <dt>Capacity</dt>
-            <dd>
-              {session.capacity}
-              {session.capacity_provisional ? " (provisional)" : ""}
-            </dd>
-          </div>
-          <div>
-            <dt>Confirmed</dt>
-            <dd>{confirmedCount}</dd>
-          </div>
-          <div>
-            <dt>Waitlisted</dt>
-            <dd>{waitlistedCount} (no charge)</dd>
-          </div>
-          <div>
-            <dt>Net charges</dt>
-            <dd>
-              <strong>{formatEuros(netChargesCents)}</strong>
-            </dd>
-          </div>
-        </dl>
+        <p className="stat-line">
+          <strong>{confirmedCount} confirmed</strong>
+          {waitlistedCount > 0 ? ` · ${waitlistedCount} waitlisted (no charge)` : ""} ·{" "}
+          <strong>{formatSessionTotal(netChargesCents)}</strong>
+        </p>
+        <p className="muted">
+          {dayLabel(session.day_type)} · {formatEuros(session.fee_cents)} per confirmed player ·
+          capacity {session.capacity}
+          {session.capacity_provisional ? " (provisional)" : ""}
+        </p>
 
         {overCapacity ? (
           <div role="status" className="banner-warning">
@@ -337,7 +334,7 @@ export default async function SessionDetailPage({ params }: { params: Promise<{ 
         </section>
       ) : (
         <>
-          <RosterImportPanel
+          <SessionWorkspace
             sessionId={session.id}
             sessionDate={session.session_date}
             sessionStatus={session.status}
@@ -347,24 +344,12 @@ export default async function SessionDetailPage({ params }: { params: Promise<{ 
             rosterVersion={session.roster_version ?? 0}
             sessionTimezone={sessionTimezone}
             todayInSessionTz={todayInSessionTz}
-            initialPlayers={players}
-            initialAliases={aliases}
-            existingRegistrations={existingRegistrations}
-          />
-
-          <SessionRosterPanel
-            sessionId={session.id}
-            sessionStatus={session.status}
-            sessionFeeCents={session.fee_cents}
-            registrations={existingRegistrations}
             players={players}
+            aliases={aliases}
+            registrations={existingRegistrations}
           />
 
-          <SessionHistoryPanel
-            ledgerEntries={ledgerHistory}
-            auditEvents={auditHistory}
-            currentUserId={ctx.user.id}
-          />
+          <SessionHistoryPanel timeline={timeline} />
         </>
       )}
     </AdminShell>

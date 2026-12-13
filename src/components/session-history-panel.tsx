@@ -1,97 +1,77 @@
-import { formatEuros, formatUtcTimestamp } from "@/lib/format";
+import { formatSessionTotal, formatUtcTimestamp } from "@/lib/format";
+import type { TimelineEntry } from "@/lib/history";
 
-export type SessionLedgerHistoryItem = {
-  id: string;
-  playerDisplayName: string;
-  entryType: string;
-  amountCents: number;
-  reversalOfId: string | null;
-  note: string | null;
-  createdAt: string;
-  createdBy: string;
-};
+const LATEST = 10;
+const EXPANDED_MAX_LINES = 3;
 
-export type SessionAuditHistoryItem = {
-  id: string;
-  eventType: string;
-  reason: string | null;
-  createdAt: string;
-  details: Record<string, unknown>;
-};
+function TimelineRow({ entry }: { entry: TimelineEntry }) {
+  const meta = [
+    formatUtcTimestamp(entry.createdAt),
+    entry.sessionTotalCents !== null ? formatSessionTotal(entry.sessionTotalCents) : null,
+    entry.byOtherAdmin ? "by another admin" : null,
+  ].filter(Boolean);
 
-function entryLabel(entryType: string): string {
-  if (entryType === "charge") return "Charge";
-  if (entryType === "charge_reversal") return "Charge reversal";
-  return entryType;
-}
-
-function eventLabel(eventType: string): string {
-  if (eventType === "session_created") return "Session created";
-  if (eventType === "roster_confirmed") return "Roster confirmed";
-  if (eventType === "registration_corrected") return "Registration corrected";
-  return eventType;
-}
-
-export function SessionHistoryPanel({
-  ledgerEntries,
-  auditEvents,
-  currentUserId,
-}: {
-  ledgerEntries: SessionLedgerHistoryItem[];
-  auditEvents: SessionAuditHistoryItem[];
-  currentUserId: string;
-}) {
   return (
-    <section className="card stack">
-      <h2>History</h2>
-
-      <div className="stack">
-        <h3>Financial ledger ({ledgerEntries.length})</h3>
-        {ledgerEntries.length === 0 ? (
-          <p className="muted">No charges or reversals recorded yet.</p>
-        ) : (
-          <ul className="roster-line-list">
-            {ledgerEntries.map((entry) => (
-              <li key={entry.id} className="roster-line-card">
-                <div className="session-main">
-                  <strong>{entry.playerDisplayName}</strong>
-                  <span
-                    className={`badge ${entry.entryType === "charge_reversal" ? "badge-warn" : ""}`}
-                  >
-                    {entryLabel(entry.entryType)}
-                  </span>
-                  <strong>{formatEuros(entry.amountCents)}</strong>
-                </div>
-                <div className="session-meta muted">
-                  <span>{formatUtcTimestamp(entry.createdAt)}</span>
-                  <span>Actor: {entry.createdBy === currentUserId ? "you" : "admin"}</span>
-                  {entry.reversalOfId ? <span>Reverses earlier charge</span> : null}
-                </div>
-                {entry.note ? <p className="muted">Reason: {entry.note}</p> : null}
+    <li className="row">
+      <div className="row-main">
+        <strong>{entry.title}</strong>{" "}
+        {entry.summary ? <span className="stat-line">· {entry.summary}</span> : null}{" "}
+        {entry.reason ? <span>· {entry.reason}</span> : null}
+      </div>
+      <div className="row-meta row-note">{meta.join(" · ")}</div>
+      {entry.lines.length > 0 && entry.lines.length <= EXPANDED_MAX_LINES ? (
+        <ul className="sub-list row-note">
+          {entry.lines.map((line) => (
+            <li key={line.id}>
+              <span>{line.name}</span>
+              <span className="amount">{line.amountText}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {entry.lines.length > EXPANDED_MAX_LINES ? (
+        <details className="disclosure row-note">
+          <summary>{entry.lines.length} players</summary>
+          <ul className="sub-list">
+            {entry.lines.map((line) => (
+              <li key={line.id}>
+                <span>{line.name}</span>
+                <span className="amount">{line.amountText}</span>
               </li>
             ))}
           </ul>
-        )}
-      </div>
+        </details>
+      ) : null}
+    </li>
+  );
+}
 
-      <div className="stack">
-        <h3>Roster audit events ({auditEvents.length})</h3>
-        {auditEvents.length === 0 ? (
-          <p className="muted">No audit events recorded yet.</p>
-        ) : (
-          <ul className="roster-line-list">
-            {auditEvents.map((event) => (
-              <li key={event.id} className="roster-line-card">
-                <div className="session-main">
-                  <strong>{eventLabel(event.eventType)}</strong>
-                  <span className="muted">{formatUtcTimestamp(event.createdAt)}</span>
-                </div>
-                {event.reason ? <p className="muted">Reason: {event.reason}</p> : null}
-              </li>
+export function SessionHistoryPanel({ timeline }: { timeline: TimelineEntry[] }) {
+  const latest = timeline.slice(0, LATEST);
+  const older = timeline.slice(LATEST);
+
+  return (
+    <section className="section" aria-labelledby="history-heading">
+      <h2 id="history-heading">History</h2>
+      {timeline.length === 0 ? (
+        <p className="muted">No history recorded yet.</p>
+      ) : (
+        <ul className="list" aria-labelledby="history-heading">
+          {latest.map((entry) => (
+            <TimelineRow key={entry.key} entry={entry} />
+          ))}
+        </ul>
+      )}
+      {older.length > 0 ? (
+        <details className="disclosure">
+          <summary>Older history ({older.length})</summary>
+          <ul className="list">
+            {older.map((entry) => (
+              <TimelineRow key={entry.key} entry={entry} />
             ))}
           </ul>
-        )}
-      </div>
+        </details>
+      ) : null}
     </section>
   );
 }
