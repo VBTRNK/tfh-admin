@@ -104,13 +104,24 @@ Date: 2026-12-03 (S0, #1). Decision 2. Follows `VBTRNK/kut` ADR-144 and
 
 ## ADR-005 — Data, environments and backup
 
-Date: 2026-12-03 (S0, #2). Decisions 1, 3 and 5.
+Date: 2026-12-03 (S0, #2). Decisions 1, 3 and 5; first bullet revised
+2026-12-13 (S4, the owner's decision).
 
-- Production holds no records until go-live, apart from the default settings
-  and the owner's grant. Development, the check with the administrator and
-  the walkthrough use a local stack with made-up data. Vercel gets the
-  Supabase variables for Production only, so previews never reach the
-  database. Rejected: practising on production and wiping it afterwards.
+- Before go-live, production holds practice data only. The owner and the
+  administrator may practise on it, and the administrator gets their account
+  and grant for that. Practice data is not a record: an owner-run reset
+  removes it, as often as needed, and a final time before the first real
+  record. The reset is a single statement and defaults to a dry run. It
+  keeps the admin grants, the settings and their audit events. It switches
+  the append-only triggers off only inside that statement, and it applies
+  only if no practice row remains and every trigger is back on.
+  From go-live on, the append-only rules hold without exception, and a
+  reset is never allowed. Development and automated tests still use
+  a local stack with made-up data. Vercel gets the Supabase variables for
+  Production only, so previews never reach the database. Why: the
+  administrator can check the real workflow on their own phone at their own
+  pace, which the local stack can't offer. The S0 rejection of this came
+  before a reset was shown to be possible within the guards.
 - Before real data: a nightly and on-demand encrypted backup of `tfh_admin`,
   run by its own read-only role, at a time apart from KUT's backup; its
   privileges and a denied write are checked on every run. The dump's own
