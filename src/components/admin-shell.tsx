@@ -35,7 +35,7 @@ export function AdminShell({ current, children }: { current: Section; children: 
               Settings
             </Link>
             <form action={signOutAction} className="inline-form">
-              <button type="submit" className="button-secondary">
+              <button type="submit" className="button-link">
                 Sign out
               </button>
             </form>

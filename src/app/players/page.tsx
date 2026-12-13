@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { AdminShell } from "@/components/admin-shell";
 import { NotConfigured } from "@/components/not-configured";
-import { CreatePlayerForm, PlayerCard, type PlayerWithAliases } from "@/components/players-panel";
+import { CreatePlayerForm, PlayerRow, type PlayerWithAliases } from "@/components/players-panel";
 import { requireAdminPage } from "@/lib/auth/gate";
 import { normalizeSearch } from "@/lib/format";
 
-type PlayerRow = {
+type PlayerDbRow = {
   id: string;
   display_name: string;
   normalized_name: string;
@@ -40,7 +40,7 @@ export default async function PlayersPage({
         .from("players")
         .select("id, display_name, normalized_name, active")
         .order("display_name", { ascending: true })
-        .returns<PlayerRow[]>(),
+        .returns<PlayerDbRow[]>(),
       ctx.supabase
         .schema("tfh_admin")
         .from("player_aliases")
@@ -74,9 +74,7 @@ export default async function PlayersPage({
     <AdminShell current="players">
       <h1>Players</h1>
 
-      <CreatePlayerForm />
-
-      <form method="get" action="/players" className="card form-row">
+      <form method="get" action="/players" className="form-row" role="search">
         <div className="field field-grow">
           <label htmlFor="player_search">Search by name or alias</label>
           <input
@@ -87,18 +85,20 @@ export default async function PlayersPage({
             placeholder="Filter players..."
           />
         </div>
-        <button type="submit" className="button-secondary align-end">
+        <button type="submit" className="button-secondary">
           Search
         </button>
         {rawQuery ? (
-          <Link href="/players" className="button-link align-end">
+          <Link href="/players" className="button-link">
             Clear
           </Link>
         ) : null}
       </form>
 
-      <section className="stack">
-        <h2>
+      <CreatePlayerForm />
+
+      <section className="section" aria-labelledby="directory-heading">
+        <h2 id="directory-heading">
           Directory ({filtered.length}
           {query ? ` of ${allPlayers.length}` : ""})
         </h2>
@@ -109,11 +109,11 @@ export default async function PlayersPage({
         ) : filtered.length === 0 ? (
           <p className="muted">{query ? "No players match that search." : "No players yet."}</p>
         ) : (
-          <div className="stack">
+          <ul className="list" aria-labelledby="directory-heading">
             {filtered.map((player) => (
-              <PlayerCard key={player.id} player={player} />
+              <PlayerRow key={player.id} player={player} />
             ))}
-          </div>
+          </ul>
         )}
       </section>
     </AdminShell>

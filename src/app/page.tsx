@@ -3,7 +3,7 @@ import { AdminShell } from "@/components/admin-shell";
 import { CreateSessionForm } from "@/components/create-session-form";
 import { NotConfigured } from "@/components/not-configured";
 import { requireAdminPage } from "@/lib/auth/gate";
-import { formatEuros, todayInTimeZone } from "@/lib/format";
+import { formatEuros, formatSessionDate, formatSessionTotal, todayInTimeZone } from "@/lib/format";
 
 type SessionRow = {
   id: string;
@@ -43,6 +43,13 @@ function dayLabel(dayType: string): string {
   if (dayType === "monday") return "Monday";
   if (dayType === "friday") return "Friday";
   return "Other";
+}
+
+function statusLabel(status: string): string {
+  if (status === "draft") return "Draft";
+  if (status === "confirmed") return "Confirmed";
+  if (status === "cancelled") return "Cancelled";
+  return status;
 }
 
 export default async function SessionsPage() {
@@ -103,16 +110,10 @@ export default async function SessionsPage() {
     <AdminShell current="sessions">
       <h1>Sessions</h1>
 
-      <CreateSessionForm
-        defaultDate={defaultDate}
-        defaultFeeCents={settings.default_fee_cents}
-        mondayCapacity={settings.monday_capacity}
-        fridayCapacity={settings.friday_capacity}
-        fridayProvisional={settings.friday_capacity_provisional}
-      />
-
-      <section className="stack">
-        <h2>Recent sessions</h2>
+      <section className="section" aria-labelledby="recent-sessions">
+        <h2 id="recent-sessions" className="visually-hidden">
+          Recent sessions
+        </h2>
         {sessionsError ? (
           <p role="alert" className="msg-error">
             Could not load sessions.
@@ -120,42 +121,59 @@ export default async function SessionsPage() {
         ) : sessions.length === 0 ? (
           <p className="muted">No sessions yet.</p>
         ) : (
-          <ul className="session-list">
-            {sessions.map((session) => (
-              <li key={session.id} className="card session-item">
-                <div className="session-main">
-                  <Link href={`/sessions/${session.id}`} className="session-link">
-                    <strong>{session.session_date}</strong>
+          <ul className="list" aria-labelledby="recent-sessions">
+            {sessions.map((session) => {
+              const toConfirm = session.status === "draft" && session.session_date <= defaultDate;
+              const hasRoster = rosterStatsAvailable && session.roster_version > 0;
+              return (
+                <li key={session.id} className="row session-row">
+                  <Link href={`/sessions/${session.id}`} className="row-link">
+                    <span className="row-main">
+                      <time dateTime={session.session_date} className="row-title">
+                        {formatSessionDate(session.session_date)}
+                      </time>
+                      {toConfirm ? (
+                        <span className="marker marker-warn">Roster to confirm</span>
+                      ) : (
+                        <span className="row-meta">{statusLabel(session.status)}</span>
+                      )}
+                    </span>
+                    <span className="row-meta">
+                      {hasRoster ? (
+                        <>
+                          {session.confirmed_count} confirmed
+                          {session.waitlisted_count > 0
+                            ? ` · ${session.waitlisted_count} waitlisted`
+                            : ""}
+                          {" · "}
+                          <span className="amount">
+                            {formatSessionTotal(session.net_charges_cents)}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          {dayLabel(session.day_type)} · capacity {session.capacity}
+                          {session.capacity_provisional ? " (provisional)" : ""} ·{" "}
+                          <span className="amount">{formatEuros(session.fee_cents)}</span> fee
+                        </>
+                      )}
+                    </span>
                   </Link>
-                  <span className="muted">{dayLabel(session.day_type)}</span>
-                  <span className="badge">{session.status}</span>
-                </div>
-                <div className="session-meta">
-                  <span>Fee: {formatEuros(session.fee_cents)}</span>
-                  <span>
-                    Capacity: {session.capacity}
-                    {session.capacity_provisional ? " (provisional)" : ""}
-                  </span>
-                  {rosterStatsAvailable ? (
-                    <>
-                      <span>Confirmed: {session.confirmed_count}</span>
-                      {session.waitlisted_count > 0 ? (
-                        <span>Waitlisted: {session.waitlisted_count}</span>
-                      ) : null}
-                      <span>Net charges: {formatEuros(session.net_charges_cents)}</span>
-                    </>
-                  ) : null}
-                </div>
-                <div className="session-actions">
-                  <Link href={`/sessions/${session.id}`} className="button-secondary link-button">
-                    Open roster
-                  </Link>
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
+
+      <CreateSessionForm
+        defaultDate={defaultDate}
+        defaultFeeCents={settings.default_fee_cents}
+        mondayCapacity={settings.monday_capacity}
+        fridayCapacity={settings.friday_capacity}
+        fridayProvisional={settings.friday_capacity_provisional}
+        startOpen={!sessionsError && sessions.length === 0}
+      />
     </AdminShell>
   );
 }

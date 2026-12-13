@@ -258,19 +258,28 @@ test.describe("Authenticated app gate and S2 operational flows (A01, A02)", () =
     }
 
     // 2. Create Monday (2027-01-04) and Friday (2027-01-08) sessions with defaults.
+    // New session sits in a disclosure below the list (F14).
+    const newSession = page.locator("summary", { hasText: "New session" });
+    if (!(await newSession.evaluate((el) => (el.parentElement as HTMLDetailsElement).open))) {
+      await newSession.click();
+    }
     await page.getByLabel("Date").fill("2027-01-04");
     await page.getByRole("button", { name: "Create session" }).click();
     await expect(page.getByText("Session created for 2027-01-04.")).toBeVisible();
-    const mondayCard = page.locator("li.session-item", { hasText: "2027-01-04" });
-    await expect(mondayCard.getByText("2027-01-04", { exact: true })).toBeVisible();
-    await expect(mondayCard.getByText("Capacity: 18", { exact: true })).toBeVisible();
+    const mondayCard = page.locator("li.session-row", {
+      has: page.locator('time[datetime="2027-01-04"]'),
+    });
+    await expect(mondayCard.getByText("Mon 4 Jan 2027", { exact: true })).toBeVisible();
+    await expect(mondayCard.getByText(/Monday · capacity 18 ·/)).toBeVisible();
 
     await page.getByLabel("Date").fill("2027-01-08");
     await page.getByRole("button", { name: "Create session" }).click();
     await expect(page.getByText("Session created for 2027-01-08.")).toBeVisible();
-    const fridayCard = page.locator("li.session-item", { hasText: "2027-01-08" });
-    await expect(fridayCard.getByText("2027-01-08", { exact: true })).toBeVisible();
-    await expect(fridayCard.getByText("Capacity: 30 (provisional)", { exact: true })).toBeVisible();
+    const fridayCard = page.locator("li.session-row", {
+      has: page.locator('time[datetime="2027-01-08"]'),
+    });
+    await expect(fridayCard.getByText("Fri 8 Jan 2027", { exact: true })).toBeVisible();
+    await expect(fridayCard.getByText(/Friday · capacity 30 \(provisional\) ·/)).toBeVisible();
 
     // 3. Players: create, add alias, search by alias, rename, remove alias.
     await page.getByRole("link", { name: "Players" }).click();
@@ -280,11 +289,13 @@ test.describe("Authenticated app gate and S2 operational flows (A01, A02)", () =
     const renamedName = `Nora van Dijk ${suffix}`;
     const aliasName = `NoraD ${suffix}`;
 
-    await page.getByLabel("Display name").fill(playerName);
+    await page.getByLabel("New player").fill(playerName);
     await page.getByRole("button", { name: "Add player" }).click();
     await expect(page.getByRole("heading", { name: playerName })).toBeVisible();
 
-    const card = page.locator("article", { hasText: playerName });
+    // Each player is one compact row; editing opens inline (F7).
+    const card = page.locator("li.player-row", { hasText: playerName });
+    await card.locator("summary").click();
     await card.getByLabel("Add alias").fill(aliasName);
     await card.getByRole("button", { name: "Add alias" }).click();
     await expect(card.getByText(aliasName, { exact: true })).toBeVisible();
@@ -295,19 +306,20 @@ test.describe("Authenticated app gate and S2 operational flows (A01, A02)", () =
     await expect(page.getByRole("heading", { name: playerName })).toBeVisible();
 
     // Rename player.
-    const filteredCard = page.locator("article", { hasText: playerName });
+    const filteredCard = page.locator("li.player-row", { hasText: playerName });
+    await filteredCard.locator("summary").click();
     await filteredCard.getByLabel("Rename player").fill(renamedName);
     await filteredCard.getByRole("button", { name: "Rename" }).click();
     await expect(page.getByRole("heading", { name: renamedName })).toBeVisible();
 
     // Remove alias while filtered by it: player drops out of the alias search until cleared.
-    const renamedCard = page.locator("article", { hasText: renamedName });
+    const renamedCard = page.locator("li.player-row", { hasText: renamedName });
     await renamedCard.getByRole("button", { name: `Remove alias ${aliasName}` }).click();
     await expect(page.getByText("No players match that search.")).toBeVisible();
     await page.getByRole("link", { name: "Clear" }).click();
-    await expect(
-      page.locator("article", { hasText: renamedName }).getByText("No aliases yet."),
-    ).toBeVisible();
+    const clearedCard = page.locator("li.player-row", { hasText: renamedName });
+    await clearedCard.locator("summary").click();
+    await expect(clearedCard.getByText("No aliases yet.")).toBeVisible();
 
     // 4. Settings: inspect own access status, update defaults, and change password.
     await page.getByRole("link", { name: "Settings" }).click();

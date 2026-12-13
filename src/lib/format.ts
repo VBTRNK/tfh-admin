@@ -9,6 +9,49 @@ export function formatEuros(cents: number): string {
   return `${sign}€${whole}.${frac}`;
 }
 
+// Display rule (ADR-009): amounts are shown from the group's point of view and
+// always labelled. A charge reads "charged €3.00", a reversal "reversed −€3.00"
+// (a true minus sign), a session's sum "session total €57.00".
+const MINUS = "−";
+
+export function formatSignedEuros(cents: number): string {
+  if (cents < 0) return `${MINUS}${formatEuros(-cents)}`;
+  return formatEuros(cents);
+}
+
+export function formatCharged(cents: number): string {
+  return `charged ${formatEuros(Math.abs(cents))}`;
+}
+
+export function formatReversed(cents: number): string {
+  return `reversed ${MINUS}${formatEuros(Math.abs(cents))}`;
+}
+
+export function formatSessionTotal(cents: number): string {
+  return `session total ${formatSignedEuros(cents)}`;
+}
+
+// A ledger row's stored amount is signed from the player's balance (a charge is
+// negative). This returns the labelled group-view text for one charge row.
+export function formatLedgerAmount(entryType: string, amountCents: number): string {
+  if (entryType === "charge") return formatCharged(amountCents);
+  if (entryType === "charge_reversal") return formatReversed(amountCents);
+  return formatSignedEuros(amountCents);
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// "2026-11-30" -> "Mon 30 Nov 2026". Session dates are calendar dates, so this
+// reads the ISO parts directly instead of going through a time zone.
+export function formatSessionDate(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) return isoDate;
+  const [, y, m, d] = match;
+  const weekday = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d))).getUTCDay();
+  return `${WEEKDAYS[weekday]} ${Number(d)} ${MONTHS[Number(m) - 1]} ${y}`;
+}
+
 export function formatEuroInput(cents: number): string {
   const whole = Math.floor(cents / 100);
   const frac = String(cents % 100).padStart(2, "0");

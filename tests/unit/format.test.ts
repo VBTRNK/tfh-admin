@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   formatEuroInput,
   formatEuros,
+  formatLedgerAmount,
+  formatSessionDate,
+  formatSessionTotal,
+  formatSignedEuros,
   normalizeSearch,
   parseEurosToCents,
   parsePositiveInt,
@@ -16,6 +20,19 @@ describe("format and validation helpers", () => {
     expect(formatEuros(-450)).toBe("-€4.50");
     expect(formatEuroInput(300)).toBe("3.00");
     expect(formatEuroInput(350)).toBe("3.50");
+  });
+
+  it("labels amounts from the group's point of view (ADR-009)", () => {
+    expect(formatLedgerAmount("charge", -300)).toBe("charged €3.00");
+    expect(formatLedgerAmount("charge_reversal", 300)).toBe("reversed −€3.00");
+    expect(formatSessionTotal(5700)).toBe("session total €57.00");
+    expect(formatSignedEuros(-300)).toBe("−€3.00");
+  });
+
+  it("formats session dates with the weekday", () => {
+    expect(formatSessionDate("2026-11-30")).toBe("Mon 30 Nov 2026");
+    expect(formatSessionDate("2027-01-08")).toBe("Fri 8 Jan 2027");
+    expect(formatSessionDate("not-a-date")).toBe("not-a-date");
   });
 
   it("parses euro strings into integer cents without float drift", () => {

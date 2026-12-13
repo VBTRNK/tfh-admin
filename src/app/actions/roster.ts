@@ -247,6 +247,10 @@ export type CorrectRegistrationInput = {
 export type CorrectRegistrationResult = {
   error?: string;
   success?: string;
+  // Passed through from the RPC's verified response (UI decision 5a); absent
+  // on errors and on an idempotent replay.
+  changed?: boolean;
+  chargeEffectCents?: number;
 };
 
 export async function correctRegistrationAction(
@@ -321,7 +325,11 @@ export async function correctRegistrationAction(
     return { success: "Correction was already applied." };
   }
 
-  return { success: "Registration updated." };
+  return {
+    success: "Registration updated.",
+    changed: obj.changed === true,
+    chargeEffectCents: Number(obj.charge_effect_cents ?? 0),
+  };
 }
 
 export type CreatePlayerInlineResult = {

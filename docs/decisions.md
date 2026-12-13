@@ -223,3 +223,20 @@ ADR-007's `connect-src` question.
   `npm run verify:full` and CI's `verify` job additionally run pgTAP
   (including the effective-rights sweep), direct Data API security probes and
   authenticated Playwright E2E against a local stack.
+
+## ADR-009 — How money is shown
+
+Date: 2026-12-13 (S3.5b, #2; UI decision 1a from the S3.5a diagnosis).
+
+- Context: the ledger stores amounts signed from the player's balance (a
+  charge is negative). Screens showed that sign in History but the opposite
+  one in the roster preview, so a €3.00 charge read as "+€3.00" on one screen
+  and "−€3.00" on another.
+- Decision: every amount on screen is shown from the group's point of view
+  and always labelled: "charged €3.00", "reversed −€3.00", "session total
+  €57.00". Negative amounts use a true minus sign. The labels come from the
+  helpers in `src/lib/format.ts` (`formatCharged`, `formatReversed`,
+  `formatSessionTotal`, `formatLedgerAmount`); no screen formats a ledger
+  sign by hand.
+- Consequences: storage is unchanged, so this is display only. S5 builds on
+  it: a balance reads "owes €6.00" or "credit €3.00".
